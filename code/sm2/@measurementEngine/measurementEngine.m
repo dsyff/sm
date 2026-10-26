@@ -92,6 +92,7 @@ classdef measurementEngine < handle
             obj.constructionMode = "rack";
             obj.rackLocal = rack;
             obj.recipe = instrumentRackRecipe.empty(0, 1);
+            obj.slack_notification_settings.source = slackNotificationSource(rack);
             obj.ensurePoolForLocalRack_();
             obj.rackLocal.flush();
         end
@@ -153,6 +154,7 @@ classdef measurementEngine < handle
                 error("measurementEngine:InvalidSlackNotificationSettings", ...
                     "slack_notification_settings.channel_id must be a scalar string.");
             end
+            slackSettings.source = slackNotificationSource(recipe);
             obj.slack_notification_settings = slackSettings;
 
             obj.verboseClient = options.verboseClient;

@@ -400,6 +400,11 @@ the result is secondary and may be skipped when no valid queue view exists.
   Send a separate private DM to each configured account, continuing with other
   recipients if one fails. Cache successfully resolved Slack user IDs per account
   through the engine service. With no accounts, use the configured group channel.
+- Every queue scan notification includes the sending PC's Windows username, main
+  setup script filename, and cryostat label(s), captured at engine initialization
+  from the calling file and rack/recipe instrument classes without hardware I/O.
+  Cmag is identified by `instrument_4GMPS`; strain controller counts as a setup.
+  Unrecognized racks show `Unknown`; command-line setup shows `Command Window`.
 - Remove the dormant per-scan Slack-account override. It is not part of the
   authored scan contract.
 
@@ -563,6 +568,7 @@ check until a deterministic harness exists.
 | Q-ERROR-03 | Acquisition or final dirty-flush failure is converted to a graceful stop | Finish actions and partial save complete; stop metadata/notification are preserved; queue halts with later pending items untouched and no extra error modal | Automated fault injection |
 | Q-NOTIFY-01 | Complete and gracefully stop scans; run a raw command | Scan notifications include artifacts/duration/state/reason, resolved ID caches, raw sends none | Automated mock |
 | Q-NOTIFY-02 | Configure multiple accounts, duplicates, and a failing recipient | Separate DMs include both artifacts/status; duplicates send once, IDs cache per account, failures do not block other recipients or the next scan | Automated mock |
+| Q-NOTIFY-03 | Initialize from a setup script, then complete or stop a scan with private or group recipients | Username, original script filename, and rack/recipe cryostat labels appear in every status message; Cmag uses 4GMPS, unknown racks are explicit, and notification needs no hardware lookup | Automated mock |
 | Q-REBIND-01 | `smready` during an engine scan, raw command, or between-item transition, then while idle | Every active call throws before mutation; idle rebind preserves queue model/shared state | Automated |
 | Q-RACK-01 | Observe Edit Rack across queue and engine lifecycles | Disabled through every non-idle queue phase and startup/acquisition/finish/save; restored afterward | Automated slow-finish/raw/between probe |
 | Q-EDIT-09 | Use scan editor and transfer actions during a turbo queue scan | Edit/transfer remain functional without affecting running item; editor Run and Edit Rack remain unavailable | Automated slow-run focus probe |

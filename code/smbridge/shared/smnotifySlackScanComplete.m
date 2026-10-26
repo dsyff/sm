@@ -54,6 +54,13 @@ function resolvedUserId = smnotifySlackScanComplete(scanName, imagePath, dataFil
         messageText = "Scan """ + scanName + """ from your queue has completed. The scan took " + durationText + ...
             ". Saved data file: " + dataFilename + ".";
     end
+    if isfield(slack_notification_settings, "source")
+        source = slack_notification_settings.source;
+        messageText = messageText + newline + newline + ...
+            "PC username: " + source.username + newline + ...
+            "Main script: " + source.mainScript + newline + ...
+            "Cryostat: " + source.cryostat;
+    end
 
     token = "";
     if isfield(slack_notification_settings, "api_token")
