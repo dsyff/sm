@@ -463,6 +463,9 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
             if stopped
                 break;
             end
+            if toc(lastSnapTic) >= snapInt_s
+                flushDirty(false);
+            end
             s_ = min(0.05, rem_);
             pause(s_);
             rem_ = rem_ - s_;
