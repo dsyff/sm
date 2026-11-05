@@ -317,6 +317,10 @@ Rule for core runtime code: in `code/sm2` and `code/instruments`, use `experimen
 
 Workers cannot spawn workers. If an instrument needs additional background worker(s) (monitor loops, streaming acquisition, etc.), worker-side code must request the client to start them.
 
+Request IDs use a process-local MATLAB counter and are matched by message type
+within the engine's queues. Client RPCs and instrument-worker spawn requests do
+not require Java to be loaded.
+
 ### Recommended instrument-worker API
 
 In recipe mode, the engine worker installs a client-spawn hook in `experimentContext`.

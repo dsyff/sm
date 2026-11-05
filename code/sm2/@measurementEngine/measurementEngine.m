@@ -1602,7 +1602,13 @@ classdef measurementEngine < handle
 
     methods (Static, Access = private)
         function id = nextRequestId_()
-            id = string(java.util.UUID.randomUUID());
+            % Replies are matched within an engine's queues, not across processes.
+            persistent sequence
+            if isempty(sequence)
+                sequence = uint64(0);
+            end
+            sequence = sequence + 1;
+            id = "request-" + string(sequence);
         end
 
         function logDir = defaultLogDir_()
