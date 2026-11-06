@@ -13,6 +13,12 @@ if ~isstruct(scanOut) || ~isfield(scanOut, "loops")
     scanOut = [];
     return;
 end
+try
+    scanOut.loops = measurementScan.normalizeLoopRanges(scanOut.loops);
+catch
+    scanOut = [];
+    return;
+end
 if isfield(scanOut, "consts")
     try
         scanOut.consts = measurementScan.normalizeConsts(scanOut.consts);
@@ -96,13 +102,7 @@ for loopIdx = 1:numel(scanOut.loops)
         keepSet = ismember(setNames, pureScalarNames);
         scanOut.loops(loopIdx).setchan = cellstr(setNames(keepSet).');
 
-        if isfield(loopDef, "setchanranges") && iscell(loopDef.setchanranges)
-            if numel(loopDef.setchanranges) == numel(setNames)
-                scanOut.loops(loopIdx).setchanranges = loopDef.setchanranges(keepSet);
-            else
-                scanOut.loops(loopIdx).setchanranges = {};
-            end
-        end
+        scanOut.loops(loopIdx).setchanranges = loopDef.setchanranges(keepSet);
 
         scanOut.loops(loopIdx).numchans = numel(scanOut.loops(loopIdx).setchan);
     end

@@ -33,6 +33,7 @@ MPMS3_Port = uint16(11000);
 LS336_GPIB = 27;
 GMPS4_GPIB = 15;
 TM620_COM = "COM3";
+BreakoutBox4x8_COM = "COM3";
 
 K33512B_GPIB = 29;
 
@@ -121,6 +122,7 @@ MPMS3_Use = 0;
 LS336_Use = 0;
 GMPS4_Use = 0;
 TM620_Use = 0;
+BreakoutBox4x8_Use = 0;
 attoDRY2100_Use = 0;
 ANC300_Use = 0; % nano positioner for attoDRY2100
 
@@ -365,6 +367,22 @@ if TM620_Use
     recipe.addChannel("TM620", "MEAS_A", "T_Shield");
     recipe.addChannel("TM620", "MEAS_B", "T_Magnet");
 end
+
+if BreakoutBox4x8_Use
+    % M1..M4 select device contacts: 0 floats; nonzero integers wrap over 1..8 (9 -> 1, 16 -> 8).
+    % Protocol 2 preserves contacts on reset; unknown rows read NaN until explicitly set.
+    % M reads/writes all four together, e.g. smset("M", [1 6 2 5]); known readback is 0..8.
+    recipe.addInstrument("handle_BreakoutBox4x8", "instrument_breakoutBox4x8", "BreakoutBox4x8", BreakoutBox4x8_COM);
+    recipe.addStatement("BreakoutBox4x8", "handle_BreakoutBox4x8.requireSetCheck = true;");
+    for measurementPin = 1:4
+        recipe.addChannel("BreakoutBox4x8", "M" + measurementPin, "M" + measurementPin);
+    end
+    recipe.addChannel("BreakoutBox4x8", "M", "M");
+end
+% demo_breakoutBox4x8_401.m loads its companion scan: 8 inner positions, 401 outer counts.
+% It sets up this board and count; enable counter_Use here too if loading that scan. Start manually.
+% Keep excitation zero for wiring tests; add real voltage/current get channels
+% and settling time to the saved scan for transport data.
 
 % Startup inverts CH2 AC and mirrors CH1's DC offset with opposite sign.
 % The demo selects High Z and Vrms on BOTH channels; limits assume sine waves:

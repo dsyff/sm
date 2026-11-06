@@ -25,7 +25,7 @@ if ~isstruct(scan) || ~isfield(scan, 'loops')
     error('Scan structure is missing loop definitions.');
 end
 
-scandef = scan.loops;
+scandef = measurementScan.normalizeLoopRanges(scan.loops);
 nloops = numel(scandef);
 if nloops == 0
     error('Scan definition contains no loops.');
@@ -225,18 +225,15 @@ fprintf('Plot created from: %s\n', char(sourceLabel));
     end
 
     function vals = calculateAxis(loopDef, count)
-        sourceRange = [];
-        if isfield(loopDef, 'setchanranges') && ~isempty(loopDef.setchanranges)
-            sourceRange = loopDef.setchanranges{1};
-        elseif isfield(loopDef, 'rng') && numel(loopDef.rng) >= 2
-            sourceRange = loopDef.rng;
-        end
-        if isempty(sourceRange)
+        if isempty(loopDef.setchanranges)
             vals = 1:count;
-        elseif count > 1 && numel(sourceRange) >= 2
-            vals = linspace(sourceRange(1), sourceRange(2), count);
         else
-            vals = repmat(sourceRange(1), 1, count);
+            range = loopDef.setchanranges{1};
+            if count == 1
+                vals = range(1);
+            else
+                vals = linspace(range(1), range(2), count);
+            end
         end
         vals = double(vals(:).');
     end

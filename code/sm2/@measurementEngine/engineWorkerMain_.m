@@ -119,6 +119,7 @@ function engineWorkerMain_(engineToClient, recipe, workerFprintfQueue, experimen
                     if ~isa(currentRunScanObj, "measurementScan")
                         error("measurementEngine:InvalidScan", "run expects a measurementScan.");
                     end
+                    currentRunScanObj.loops = measurementScan.normalizeLoopRanges(currentRunScanObj.loops);
 
                     mode = currentRunScanObj.mode;
                     experimentContext.setScanStopHandler(@sendScanStopRequest);

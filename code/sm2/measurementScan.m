@@ -27,8 +27,7 @@ classdef measurementScan
         %   npoints (double)
         %   getchan (string row/col) - VECTOR channel friendly names
         %   setchan (string row/col) - PURE scalar channel friendly names
-        % Optional legacy-compatible fields preserved when present:
-        %   rng, setchanranges
+        %   setchanranges (cell row) - one numeric [start end] pair per set channel.
         loops (1, :) struct = struct([])
 
         % Loop index used for temp-save checks.
@@ -55,7 +54,7 @@ classdef measurementScan
     end
 
     methods (Static)
-        function obj = fromLegacy(scan, channelSizeFcn, mode)
+        function obj = fromStruct(scan, channelSizeFcn, mode)
             arguments
                 scan (1, 1) struct
                 channelSizeFcn (1, 1) function_handle
@@ -63,7 +62,7 @@ classdef measurementScan
             end
 
             if ~isfield(scan, "loops") || ~isstruct(scan.loops)
-                error("measurementScan:InvalidScan", "scan.loops must be a struct array.");
+                error("measurementScan:UnsupportedScanFormat", "scan.loops must be a struct array.");
             end
 
             obj = measurementScan();
@@ -109,8 +108,8 @@ classdef measurementScan
                 obj.finish = measurementScan.normalizeConsts(scan.finish, "scan.finish");
             end
 
-            legacyLoops = scan.loops;
-            nloops = numel(legacyLoops);
+            loops = measurementScan.normalizeLoopRanges(scan.loops);
+            nloops = numel(loops);
 
             % Normalize saveloop to a single loop index.
             if ~isfield(scan, "saveloop") || isempty(scan.saveloop)
@@ -137,19 +136,11 @@ classdef measurementScan
                 obj.saveMinInterval = saveMinInterval;
             end
 
-            obj.loops = legacyLoops;
+            obj.loops = loops;
 
             % Normalize loops fields and convert timing to duration.
             for loopIdx = 1:nloops
                 loopDef = obj.loops(loopIdx);
-
-                if ~isfield(loopDef, "npoints") || isempty(loopDef.npoints)
-                    if isfield(loopDef, "rng") && ~isempty(loopDef.rng)
-                        loopDef.npoints = numel(loopDef.rng);
-                    else
-                        loopDef.npoints = 101;
-                    end
-                end
 
                 if ~isfield(loopDef, "getchan") || isempty(loopDef.getchan)
                     loopDef.getchan = string.empty(0, 1);
@@ -280,6 +271,49 @@ classdef measurementScan
             end
         end
 
+        function loops = normalizeLoopRanges(loops)
+            % Validate the current scan format; older range schemas are unsupported.
+            if ~isstruct(loops) || ~all(isfield(loops, ["npoints", "setchan", "setchanranges"])) || isfield(loops, "rng")
+                error("measurementScan:UnsupportedScanFormat", ...
+                    "Scan loops require npoints, setchan and setchanranges. The rng field is unsupported.");
+            end
+            for i = 1:numel(loops)
+                n = loops(i).npoints;
+                if ~(isnumeric(n) && isreal(n) && isscalar(n) && isfinite(n) && n >= 1 && n == fix(n))
+                    error("measurementScan:InvalidPointCount", "Loop %d npoints must be a positive integer.", i);
+                end
+                nset = numel(string(loops(i).setchan));
+                ranges = loops(i).setchanranges;
+                if ~iscell(ranges) || numel(ranges) ~= nset
+                    error("measurementScan:InvalidLoopRange", ...
+                        "Loop %d requires exactly one range per set channel.", i);
+                end
+                ranges = reshape(ranges, 1, []);
+                for j = 1:numel(ranges)
+                    r = ranges{j};
+                    if ~(isnumeric(r) && isreal(r) && numel(r) == 2 && all(isfinite(r(:))))
+                        error("measurementScan:InvalidLoopRange", "Loop %d range %d must contain exactly two finite real endpoints.", i, j);
+                    end
+                    ranges{j} = double(r(:).');
+                end
+                loops(i).npoints = double(n);
+                loops(i).setchanranges = ranges;
+            end
+        end
+
+        function points = loopSetpoints(loop)
+            n = loop.npoints;
+            points = zeros(n, numel(loop.setchanranges));
+            for j = 1:numel(loop.setchanranges)
+                range = loop.setchanranges{j};
+                if n == 1
+                    points(:, j) = range(1);
+                else
+                    points(:, j) = range(1) + (range(2) - range(1)) * (0:n-1).' / (n-1);
+                end
+            end
+        end
+
         function consts = normalizeConsts(consts, fieldLabel)
             if nargin < 2
                 fieldLabel = "scan.consts";
@@ -364,7 +398,7 @@ classdef measurementScan
             scanStruct.disp = obj.disp;
             scanStruct.figure = obj.figure;
 
-            loopsOut = obj.loops;
+            loopsOut = measurementScan.normalizeLoopRanges(obj.loops);
             nloops = numel(loopsOut);
             for loopIdx = 1:nloops
                 loopDef = loopsOut(loopIdx);

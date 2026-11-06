@@ -89,7 +89,7 @@ end
     function [channelMap, setMap] = extractChannels(scanStruct, dataCell)
         channelMap = struct();
         setMap = struct();
-        loops = scanStruct.loops;
+        loops = measurementScan.normalizeLoopRanges(scanStruct.loops);
         dataIndexOffset = 0;
 
         for loopIdx = 1:numel(loops)
@@ -111,27 +111,16 @@ end
             dataIndexOffset = dataIndexOffset + numel(getNames);
 
             for setIdx = 1:numel(setNames)
-                sourceRange = [];
-                if isfield(loopDef, 'setchanranges') && ~isempty(loopDef.setchanranges)
-                    if setIdx <= numel(loopDef.setchanranges)
-                        sourceRange = loopDef.setchanranges{setIdx};
-                    end
-                elseif isfield(loopDef, 'rng') && numel(loopDef.rng) >= 2
-                    sourceRange = loopDef.rng;
-                end
-                npoints = loopDef.npoints;
-                if isempty(sourceRange)
-                    setData = 1:npoints;
-                elseif npoints > 1 && numel(sourceRange) >= 2
-                    setData = linspace(sourceRange(1), sourceRange(2), npoints);
-                else
-                    setData = repmat(sourceRange(1), 1, npoints);
-                end
                 setName = matlab.lang.makeValidName([setNames{setIdx}, '_set']);
                 if isfield(setMap, setName)
                     error('smload:DuplicateChannelName', 'Multiple set channels map to field %s.', setName);
                 end
-                setMap.(setName) = double(setData(:).');
+                range = loopDef.setchanranges{setIdx};
+                if loopDef.npoints == 1
+                    setMap.(setName) = range(1);
+                else
+                    setMap.(setName) = linspace(range(1), range(2), loopDef.npoints);
+                end
             end
         end
         if dataIndexOffset ~= numel(dataCell)

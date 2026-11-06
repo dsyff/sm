@@ -251,6 +251,7 @@ if entry.kind == "raw"
     smQueueRefresh();
     return;
 end
+entry.payload.loops = measurementScan.normalizeLoopRanges(entry.payload.loops);
 smscan = entry.payload;
 smgui_small();
 smQueueRefresh();
@@ -266,6 +267,7 @@ state = queueState();
 if ~found
     return;
 end
+entry.payload.loops = measurementScan.normalizeLoopRanges(entry.payload.loops);
 smscan = entry.payload;
 smgui_small();
 smQueueRefresh();
@@ -735,6 +737,7 @@ function scan = normalizedScanForSave(scan)
 if ~isstruct(scan) || ~isscalar(scan)
     error("sm:InvalidLibraryScan", "Every library entry must be a scalar scan struct.");
 end
+scan.loops = measurementScan.normalizeLoopRanges(scan.loops);
 if isfield(scan, "consts")
     scan.consts = measurementScan.normalizeConsts(scan.consts);
 end

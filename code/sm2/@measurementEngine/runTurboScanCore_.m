@@ -8,12 +8,14 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
 
     setchansByLoop = cell(1, nloops);
     getchansByLoop = cell(1, nloops);
+    setpointsByLoop = cell(1, nloops);
     startwait_s = zeros(1, nloops);
     waittime_s = zeros(1, nloops);
     for li = 1:nloops
         ld = scanObj.loops(li);
         setchansByLoop{li} = string(ld.setchan(:));
         getchansByLoop{li} = string(ld.getchan(:));
+        setpointsByLoop{li} = measurementScan.loopSetpoints(ld);
         if isfield(ld, "startwait") && ~isempty(ld.startwait)
             sw = ld.startwait; if isduration(sw), sw = seconds(sw); end
             startwait_s(li) = double(sw);
@@ -143,30 +145,7 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
             setchans = setchansByLoop{li};
             if isempty(setchans), continue; end
 
-            ld = scanObj.loops(li);
-            vals = nan(numel(setchans), 1);
-            if isfield(ld, "setchanranges") && ~isempty(ld.setchanranges) && iscell(ld.setchanranges)
-                nr = min(numel(setchans), numel(ld.setchanranges));
-                for k = 1:nr
-                    r = ld.setchanranges{k};
-                    if isempty(r), continue; end
-                    if npoints(li) > 1 && numel(r) >= 2
-                        vals(k) = r(1) + (r(2) - r(1)) * (count(li) - 1) / (npoints(li) - 1);
-                    else
-                        vals(k) = r(1);
-                    end
-                end
-                vals(isnan(vals)) = count(li);
-            elseif isfield(ld, "rng") && ~isempty(ld.rng) && numel(ld.rng) >= 2
-                r = ld.rng;
-                if npoints(li) > 1
-                    vals(:) = r(1) + (r(2) - r(1)) * (count(li) - 1) / (npoints(li) - 1);
-                else
-                    vals(:) = r(1);
-                end
-            else
-                vals(:) = count(li);
-            end
+            vals = setpointsByLoop{li}(count(li), :).';
 
             if isempty(batchSetChans)
                 batchSetChans = setchans;

@@ -522,9 +522,9 @@ classdef measurementEngine < handle
                 "duration", seconds(NaN), "isComplete", false, "stopRequested", false, "stopMessage", "");
             scanObj = scan;
             if isstruct(scanObj)
-                scanObj = measurementScan.fromLegacy(scanObj, @(name) obj.channelSizeOf_(name), mode);
+                scanObj = measurementScan.fromStruct(scanObj, @(name) obj.channelSizeOf_(name), mode);
             elseif isa(scanObj, "measurementScan")
-                % ok
+                scanObj.loops = measurementScan.normalizeLoopRanges(scanObj.loops);
             else
                 error("measurementEngine:InvalidScan", "scan must be a struct or measurementScan.");
             end
@@ -1835,25 +1835,14 @@ classdef measurementEngine < handle
 
             totalPoints = double(scanObj.loops(loopIdx).npoints);
             loopDef = scanObj.loops(loopIdx);
-
-            if totalPoints > 0
-                if isfield(loopDef, "setchanranges") && ~isempty(loopDef.setchanranges) && iscell(loopDef.setchanranges)
-                    firstRange = loopDef.setchanranges{1};
-                    if numel(firstRange) >= 2 && totalPoints > 1
-                        axisValues = linspace(firstRange(1), firstRange(2), totalPoints);
-                    elseif ~isempty(firstRange)
-                        axisValues = repmat(firstRange(1), 1, totalPoints);
-                    end
-                elseif isfield(loopDef, "rng") && ~isempty(loopDef.rng) && numel(loopDef.rng) >= 2
-                    if totalPoints > 1
-                        axisValues = linspace(loopDef.rng(1), loopDef.rng(2), totalPoints);
-                    else
-                        axisValues = repmat(loopDef.rng(1), 1, totalPoints);
-                    end
-                end
-
-                if isempty(axisValues)
-                    axisValues = 1:totalPoints;
+            if isempty(loopDef.setchanranges)
+                axisValues = 1:totalPoints;
+            else
+                range = loopDef.setchanranges{1};
+                if totalPoints == 1
+                    axisValues = range(1);
+                else
+                    axisValues = linspace(range(1), range(2), totalPoints);
                 end
             end
 

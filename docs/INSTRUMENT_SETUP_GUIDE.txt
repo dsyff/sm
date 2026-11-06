@@ -2,9 +2,59 @@
 % Canonical setup scripts:
 % - Recipe (worker engine): `demos/demo.m`
 % - Recipe (worker engine, n/E example, no hardware required): `demos/demo_nE.m`
+% - 4x8 breakout box + counter, saved circuit scan: `demos/demo_breakoutBox4x8_401.m`
 % - Legacy rack-on-client debug example (git-ignored): `tests/demo_nE.m`
 %
 % Keep the relevant demo(s) up to date when you add/change instruments/channels.
+%
+% ELECTRONIC BREAKOUT BOX (4 measurement rows x 8 device contacts)
+% --------------------------------------------------------------
+% Firmware and board README live in code/instruments/@instrument_breakoutBox4x8/.
+% Upload arduino/breakout_box_4x8/breakout_box_4x8.ino from that class folder.
+% In demos/demo.m, set BreakoutBox4x8_COM and enable BreakoutBox4x8_Use=1.
+% Also enable counter_Use=1 when using the saved 401-circuit scan.
+% The instrument is named BreakoutBox4x8; default rack channels use short names:
+%   M1, M2, M3, M4, M
+%   smset("M1", -1); % measurement pin 1 -> device contact 7
+%   smset("M", [1 6 2 5]); % update all four destinations together
+%   smget("M")
+%   smset("M", zeros(4,1)); % float all four measurement pins
+% Serial: 500000 baud, LF, EBB4X8 protocol 2. Startup, close and communication
+% failures leave latching contacts in place; no automatic float reset is sent.
+% M1..M4 accept exactly representable integers: literal 0=float; nonzero values
+% wrap modulo 8 over contacts 1..8. Examples: 9->1, 16->8, -1->7, -8->8.
+% Readback reports canonical 0..8 destinations, or NaN for unknown rows after reset.
+% M reads [M1; M2; M3; M4] and accepts a four-element row or column vector,
+% applying this rule elementwise. Use rack-backed smset("M", [1 6 2 5]).
+% The main demo leaves M1..M4 unbounded at rack level so modulo inputs work;
+% the driver requires exact finite integers. Each M1..M4 set is one command.
+% Setting M uses one firmware A command: all new connections are made before
+% any old connection is opened, with fewer USB transactions than four sets.
+% Keep rampRates/rampThresholds empty: contact selection is discrete.
+% Every set consumes and validates the firmware completion ACK. The default
+% requireSetCheck=true additionally queries firmware state; this verifies the
+% stored switch command, not physical contact continuity or analog settling.
+% Firmware errors E4/E5 report out-of-range supply or shift-register/power failure.
+% Unknown rows are established by the next explicit set, making the requested
+% connection before clearing other possible contacts in that row. Unknown state
+% during setcheck raises an error for rack retries. resetToFloat() is an explicit
+% request to disconnect every row; it is never part of automatic recovery.
+% Transitions connect the new contact before disconnecting the old contact,
+% briefly joining them. Keep excitation at zero for wiring validation.
+% demos/demo_breakoutBox4x8_401.m enables this board and instrument_counter,
+% then loads scan from the sibling demo_breakoutBox4x8_401_scan.mat. Keep both together.
+% It does not start acquisition: use the GUI or run the commented engine.run line.
+% The saved scan's eight-point inner loop has editable linear ranges:
+% M1=[1 8], M2=[6 13], M3=[2 9], M4=[5 12], with M1=S, M2=D, M3=A, M4=B.
+% The user-defined starting geometry is [S D A B]=[1 6 2 5]. The outer loop
+% sets count over [1 401] with 401 points, giving 3208 inner points that read M.
+% GUI scan set channels are scalar; direct rack calls and smset support vector M.
+% loops.setchanranges stores numeric [start end] pairs for these sweeps.
+% There are no finish/cancel set actions; the last connections remain in place.
+% Output uses the current data folder and automatic filename. It reads wiring
+% only; add voltage/current channels and settling for transport.
+% Historical 30.804 s timing used a combined four-row
+% command, so it does not establish the speed of this four-transaction scan.
 %
 % QUICK REFERENCE
 % ---------------

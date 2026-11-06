@@ -37,7 +37,7 @@ Vector channels (what the GUI stores vs plots)
 ----------------------------------------------
 - Acquisition uses vector channel names.
   - smscan.loops(i).getchan stores vector names (e.g. "XY").
-  - smscan.loops(i).setchan stores scalar names (vector setting is not allowed).
+  - smscan.loops(i).setchan stores scalar names; vector writes use smset directly.
 - Plotting uses expanded scalar names.
   - smguiBridge expands vector channels into scalar channels in smdata.channels.
   - smgui_small builds plot lists by converting vector names to scalar names
@@ -71,6 +71,38 @@ Scan GUI vs Queue GUI
 Both scan-GUI Run and queue-GUI Start ignore repeated clicks while a scan is
 already active.
 
+Scan range format
+-----------------
+The editor, engine and MAT saves use only loops(i).setchanranges: a cell array
+with one numeric [start end] pair per set channel, in setchan order. Each pair
+defines a linear sweep. Endpoints and npoints remain editable in the GUI.
+There is no second field overriding ranges.
+For example, setchan = {"gate", "bias"}, setchanranges = {[-2 2], [0.1 0.1]}
+sweeps gate while holding bias constant. npoints determines the spacing; a
+single-point loop uses the first endpoint. A get-only loop must have
+setchanranges = {} and uses 1:npoints for its axis. Custom axis ranges without
+set channels are not supported.
+
+Use virtual instruments for nonlinear transformations of a linearly swept
+parameter; see docs/VIRTUAL_INSTRUMENT_CREATION_GUIDE.txt. The breakout-box
+scan uses editable linear ranges M1=[1 8], M2=[6 13], M3=[2 9], M4=[5 12]
+with eight points; the instrument wraps nonzero values over contacts 1..8.
+Its outer loop sets the existing count channel from 1 to 401.
+
+measurementScan.normalizeLoopRanges validates the current format. Each loop
+must declare npoints, setchan and setchanranges. Every set channel must have
+exactly one pair of finite real numeric endpoints; zero set channels require
+zero range entries. Point-list structs, the
+old rng field, missing definitions, scalar ranges and oversized endpoint
+arrays are errors. There is no backward-compatible loading or automatic
+migration. Constants use [v v]; counter sweeps use [1 npoints] explicitly.
+
+The scan GUI saves variable smscan; the queue library export also saves smscan.
+Acquisition files save variable scan alongside data. All three normalize ranges
+before saving, so new files have no competing rng field. All loaders expect
+this format. smload keeps the validated payload.scan/raw unchanged for analysis
+while using normalized copies to calculate axes; smplot does the same for replay.
+
 Programmatic queue GUI
 ----------------------
 `sm` constructs the queue GUI entirely in code and never loads the legacy binary
@@ -90,8 +122,9 @@ Paths and shared state
 Notes
 -----
 - smget/smset expect rack-friendly channel names (channelFriendlyNames).
-- Vector channels are expanded only for plotting and smdata compatibility; they
-  are not settable as vectors.
+- Vector channels are expanded only for plotting and smdata compatibility.
+  The scan editor selects scalar set channels; smset can send vectors directly
+  when supported by the instrument (for example, breakout-box channel M).
 
 measurementEngine execution flow
 --------------------------------

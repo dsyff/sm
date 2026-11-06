@@ -36,7 +36,6 @@ varargout = cell(1, nargout);
 % Initialize global variables if they don't exist
 if ~exist('smscan', 'var') || isempty(smscan)
     smscan.loops(1).npoints = 101;
-    smscan.loops(1).rng = [0 1];
     smscan.loops(1).getchan = {};
     smscan.loops(1).setchan = {};
     smscan.loops(1).setchanranges = {};
@@ -474,17 +473,16 @@ end
 
 function SaveScan(hObject,eventdata)
     global smscan
-    if isstruct(smscan) && isfield(smscan, "consts")
+    smscan.loops = measurementScan.normalizeLoopRanges(smscan.loops);
+    if isfield(smscan, "consts")
         smscan.consts = measurementScan.normalizeConsts(smscan.consts);
     end
-    if isstruct(smscan) && ~isfield(smscan, "finish")
+    if ~isfield(smscan, "finish")
         smscan.finish = [];
     end
-    if isstruct(smscan)
-        smscan.finish = measurementScan.normalizeConsts(smscan.finish, "scan.finish");
-    end
+    smscan.finish = measurementScan.normalizeConsts(smscan.finish, "scan.finish");
     defaultName = "scan.mat";
-    if isstruct(smscan) && isfield(smscan, "name") && ~isempty(smscan.name)
+    if isfield(smscan, "name") && ~isempty(smscan.name)
         defaultName = string(sanitizeFilename(string(smscan.name))) + ".mat";
     end
     [smscanFile,smscanPath] = uiputfile('*.mat','Save Scan As', char(defaultName));
@@ -500,27 +498,23 @@ function LoadScan(hObject,eventdata)
     if isequal(smscanFile, 0)
         return;
     end
-    try
-        S = load(fullfile(smscanPath, smscanFile));
-    catch
-        return;
-    end
+    S = load(fullfile(smscanPath, smscanFile));
     if isfield(S, "smscan")
-        smscan = S.smscan;
+        candidate = S.smscan;
     elseif isfield(S, "scan")
-        smscan = S.scan;
+        candidate = S.scan;
     else
-        return;
+        error("measurementScan:UnsupportedScanFormat", "Scan file must contain a current scan or smscan struct.");
     end
-    smscan = smscanSanitizeForBridge(smscan);
-    if isempty(smscan)
-        return;
+    if ~isstruct(candidate) || ~isscalar(candidate) || ~isfield(candidate, "loops")
+        error("measurementScan:UnsupportedScanFormat", "Scan file must contain one current scan struct with loops.");
     end
-    if isfield(smscan,'consts') && ~isfield(smscan.consts,'set')
-        for i=1:length(smscan.consts)
-            smscan.consts(i).set=1;
-        end
+    candidate.loops = measurementScan.normalizeLoopRanges(candidate.loops);
+    candidate = smscanSanitizeForBridge(candidate);
+    if isempty(candidate)
+        error("measurementScan:UnsupportedScanFormat", "Scan file does not contain a valid current scan definition.");
     end
+    smscan = candidate;
     scaninit;
 end
 
@@ -528,7 +522,6 @@ function ClearScan(hObject,eventdata)
     global smscan
     smscan = struct();
     smscan.loops(1).npoints = 101;
-    smscan.loops(1).rng = [0 1];
     smscan.loops(1).getchan = {};
     smscan.loops(1).setchan = {};
     smscan.loops(1).setchanranges = {};
@@ -556,11 +549,7 @@ function loopvars_addchan_pbh_Callback(hObject,eventdata,i)
     global smscan;
     smscan.loops(i).numchans=smscan.loops(i).numchans+1;
     smscan.loops(i).setchan{smscan.loops(i).numchans}='none';
-    if isfield(smscan.loops(i), 'setchanranges')
-        smscan.loops(i).setchanranges{smscan.loops(i).numchans}=[0 1];
-    else
-        smscan.loops(i).rng=[0 1];
-    end
+    smscan.loops(i).setchanranges{smscan.loops(i).numchans}=[0 1];
     makescanbody;
 end
 
@@ -571,9 +560,7 @@ global smaux smscan;
         smscan.loops(i).numchans=0;
     end
     smscan.loops(i).setchan(j)=[];
-    if isfield(smscan.loops(i),'setchanranges')&&(length(smscan.loops(i).setchanranges)>=j)
-        smscan.loops(i).setchanranges(j)=[]; 
-    end
+    smscan.loops(i).setchanranges(j)=[];
     makescanbody;
 end
 
@@ -589,12 +576,8 @@ function loopvars_eth_Callback(hObject,eventdata,i,j)
             return;
         else
             smscan.loops(i).npoints = val;
-            if isfield(smscan.loops(i), "setchanranges")
-                for c = 1:smscan.loops(i).numchans
-                    refreshLoopChannelRange(i, c);
-                end
-            elseif smscan.loops(i).numchans > 0
-                refreshLoopChannelRange(i, 1);
+            for c = 1:smscan.loops(i).numchans
+                refreshLoopChannelRange(i, c);
             end
         end        
     elseif j==2  %Ramptime being changed
@@ -632,82 +615,60 @@ function loopcvars_eth_Callback(hObject,eventdata,i,j,k)
         pureScalarChannelNames = getChannelNamesForContext('pure-scalar');
         selectedScalarChannel = pureScalarChannelNames{get(obj,'Value')-1};  % -1 because first option is 'none'
         smscan.loops(i).setchan(j)={selectedScalarChannel};
-    elseif k==2 % Change the min value of the channel
+    elseif k <= 5 % Change an endpoint, midpoint, or range.
         val = str2double(get(obj,'String'));
-        smscan.loops(i).setchanranges{j}(1)=val;
-    elseif k==3 % Change the max value of the channel
-        val = str2double(get(obj,'String'));
-        smscan.loops(i).setchanranges{j}(2)=val;
-    elseif k==4 %Change the mid value of the channel
-        val = str2double(get(obj,'String'));
-        range=smscan.loops(i).setchanranges{j}(2)-smscan.loops(i).setchanranges{j}(1);
-        smscan.loops(i).setchanranges{j}(1)=val-range/2;
-        smscan.loops(i).setchanranges{j}(2)=val+range/2;
-    elseif k==5 % Change the range of the channel
-        val = str2double(get(obj,'String'));
-        mid = (smscan.loops(i).setchanranges{j}(2)+smscan.loops(i).setchanranges{j}(1))/2;
-        smscan.loops(i).setchanranges{j}(1)=mid-val/2;
-        smscan.loops(i).setchanranges{j}(2)=mid+val/2;
+        range = smscan.loops(i).setchanranges{j};
+        switch k
+            case 2
+                range(1) = val;
+            case 3
+                range(2) = val;
+            case 4
+                range = val + [-1 1] * diff(range)/2;
+            case 5
+                range = mean(range) + [-1 1] * val/2;
+        end
+        if ~isreal(range) || any(~isfinite(range))
+            refreshLoopChannelRange(i, j);
+            error("smgui_small:InvalidRange", "Range endpoints must be finite real numbers.");
+        end
+        smscan.loops(i).setchanranges{j} = range;
     elseif k==6 % change the stepsize *FOR ALL CHANNELS IN THIS LOOP*
         val = str2double(get(obj,'String'));
         range=smscan.loops(i).setchanranges{j}(2)-smscan.loops(i).setchanranges{j}(1);
-        smscan.loops(i).npoints=floor(range/val+1);
+        npoints = smscan.loops(i).npoints;
+        if ~isreal(val) || ~isfinite(val)
+            npoints = NaN;
+        elseif val ~= 0 || (npoints ~= 1 && range ~= 0)
+            npoints = floor(range/val+1);
+        end
+        if ~isreal(npoints) || ~isfinite(npoints) || npoints < 1
+            refreshLoopChannelRange(i, j);
+            error("smgui_small:InvalidStep", "Step must produce a finite, positive point count for this range.");
+        end
+        smscan.loops(i).npoints = npoints;
         set(smaux.smgui.loopvars_eth(i,1),'String',smscan.loops(i).npoints);
     end
     if k == 1
         makescanbody;
+    elseif k == 6
+        for c = 1:smscan.loops(i).numchans
+            refreshLoopChannelRange(i, c);
+        end
     else
         refreshLoopChannelRange(i, j);
     end
 end
 
-
-%stored in loops.rng instead of in loops.setchanranges)
-function loopcvarsLOCKT_eth_Callback(hObject,eventdata,i,j,k)
-    global smaux smscan smdata bridge;
-    obj=smaux.smgui.loopcvars_eth(i,j,k);
-    if k==1 % Change the channel being ramped
-        % Get the pure scalar channel names (what's shown in dropdown)
-        pureScalarChannelNames = getChannelNamesForContext('pure-scalar');
-        selectedScalarChannel = pureScalarChannelNames{get(obj,'Value')-1};  % -1 because first option is 'none'
-        smscan.loops(i).setchan(j)={selectedScalarChannel};
-    elseif k==2 % Change the min value of the channel
-        val = str2double(get(obj,'String'));
-        smscan.loops(i).rng(1)=val;
-    elseif k==3 % Change the max value of the channel
-        val = str2double(get(obj,'String'));
-        smscan.loops(i).rng(2)=val;
-    elseif k==4 %Change the mid value of the channel
-        val = str2double(get(obj,'String'));
-        range=smscan.loops(i).rng(2)-smscan.loops(i).rng(1);
-        smscan.loops(i).rng(1)=val-range/2;
-        smscan.loops(i).rng(2)=val+range/2;
-    elseif k==5 % Change the range of the channel
-        val = str2double(get(obj,'String'));
-        mid = (smscan.loops(i).rng(2)+smscan.loops(i).rng(1))/2;
-        smscan.loops(i).rng(1)=mid-val/2;
-        smscan.loops(i).rng(2)=mid+val/2; 
-    elseif k==6 % change the stepsize 
-        val = str2double(get(obj,'String'));
-        range=smscan.loops(i).rng(2)-smscan.loops(i).rng(1);
-        smscan.loops(i).npoints=floor(range/val+1);
-        set(smaux.smgui.loopvars_eth(i,1),'String',smscan.loops(i).npoints);
-    end
-    if k == 1
-        makescanbody;
-    else
-        refreshLoopChannelRange(i, j);
-    end
-end
 
 function refreshLoopChannelRange(i, j)
     global smaux smscan;
-    if isfield(smscan.loops(i), "setchanranges")
-        range = smscan.loops(i).setchanranges{j};
-    else
-        range = smscan.loops(i).rng;
+    range = smscan.loops(i).setchanranges{j};
+    step = 0;
+    if smscan.loops(i).npoints > 1
+        step = diff(range) / (smscan.loops(i).npoints - 1);
     end
-    values = [range(1), range(2), mean(range), diff(range), diff(range) / (smscan.loops(i).npoints - 1)];
+    values = [range, mean(range), diff(range), step];
     for k = 2:6
         set(smaux.smgui.loopcvars_eth(i,j,k), "String", values(k-1));
     end
@@ -1116,7 +1077,6 @@ function NumLoops(hObject,eventdata)
         else
             for i=length(smscan.loops)+1:val
                 smscan.loops(i).npoints=101;
-                smscan.loops(i).rng=[0 1];
                 smscan.loops(i).getchan={};
                 smscan.loops(i).setchan={'none'};
                 smscan.loops(i).setchanranges={[0 1]};
@@ -1414,7 +1374,6 @@ function Update(varargin)
 
     if ~isstruct(smscan)
         smscan.loops(1).npoints=100;
-        smscan.loops(1).rng=[0 1];
         smscan.loops(1).getchan={};
         smscan.loops(1).setchan={};
         smscan.loops(1).setchanranges={};
@@ -1511,6 +1470,7 @@ function makescanbody(varargin)
     if numloops < 1
         return;
     end
+    smscan.loops = normalizeLoopFields(smscan.loops);
 
     if ~isfield(smscan, "consts")
         smscan.consts = [];
@@ -1555,7 +1515,6 @@ function makescanbody(varargin)
     finishVisibleRows = min(m.maxContentRows, finishRows);
     finishHeight = m.titlePad + m.rowH * (finishVisibleRows + 1) + m.bottomPad;
 
-    smscan.loops = normalizeLoopFields(smscan.loops);
     loopHeights = zeros(1, numloops);
     loopSetRows = zeros(1, numloops);
     loopRecordRows = zeros(1, numloops);
@@ -1842,12 +1801,9 @@ function m = smguiLayoutMetrics()
 end
 
 function loops = normalizeLoopFields(loops)
+    loops = measurementScan.normalizeLoopRanges(loops);
     for i = 1:numel(loops)
-        if ~isfield(loops, "npoints") || isempty(loops(i).npoints), loops(i).npoints = 101; end
-        if ~isfield(loops, "rng") || isempty(loops(i).rng), loops(i).rng = [0 1]; end
         if ~isfield(loops, "getchan") || isempty(loops(i).getchan), loops(i).getchan = cell(1,0); end
-        if ~isfield(loops, "setchan") || isempty(loops(i).setchan), loops(i).setchan = cell(1,0); end
-        if ~isfield(loops, "setchanranges") || isempty(loops(i).setchanranges), loops(i).setchanranges = cell(1,0); end
         if ~isfield(loops, "ramptime") || isempty(loops(i).ramptime), loops(i).ramptime = 0; end
         if ~isfield(loops, "waittime") || isempty(loops(i).waittime), loops(i).waittime = 0; end
         if ~isfield(loops, "startwait") || isempty(loops(i).startwait), loops(i).startwait = 0; end
@@ -2021,131 +1977,20 @@ function makeloopchannelset(i,j)
         'Position',row.channelPopup,...
         'Callback',{@loopcvars_eth_Callback,i,j,1});
 
-    if isfield(smscan.loops(i), 'setchanranges')
-        if iscell(smscan.loops(i).setchanranges)
-            %minimum
-            smaux.smgui.loopcvars_sth(i,j,2) = uicontrol('Parent',parent,...
-                'Style','text',...
-                'String','Min:',...
-                'HorizontalAlignment','right');
-            smaux.smgui.loopcvars_eth(i,j,2) = uicontrol('Parent',parent,...
-                'Style','edit',...
-                'String',smscan.loops(i).setchanranges{j}(1),...
-                'HorizontalAlignment','center',...
-                'Callback',{@loopcvars_eth_Callback,i,j,2});
-
-            %max
-            smaux.smgui.loopcvars_sth(i,j,3) = uicontrol('Parent',parent,...
-                'Style','text',...
-                'String','Max:',...
-                'HorizontalAlignment','right');
-            smaux.smgui.loopcvars_eth(i,j,3) = uicontrol('Parent',parent,...
-                'Style','edit',...
-                'String',smscan.loops(i).setchanranges{j}(2),...
-                'HorizontalAlignment','center',...
-                'Callback',{@loopcvars_eth_Callback,i,j,3});
-
-            %mid
-            smaux.smgui.loopcvars_sth(i,j,4) = uicontrol('Parent',parent,...
-                'Style','text',...
-                'String','Mid:',...
-                'HorizontalAlignment','right');
-            smaux.smgui.loopcvars_eth(i,j,4) = uicontrol('Parent',parent,...
-                'Style','edit',...
-                'String',mean(smscan.loops(i).setchanranges{j}),...
-                'HorizontalAlignment','center',...
-                'Callback',{@loopcvars_eth_Callback,i,j,4});
-
-            %range
-            smaux.smgui.loopcvars_sth(i,j,5) = uicontrol('Parent',parent,...
-                'Style','text',...
-                'String','Range:',...
-                'HorizontalAlignment','right');
-            smaux.smgui.loopcvars_eth(i,j,5) = uicontrol('Parent',parent,...
-                'Style','edit',...
-                'String',smscan.loops(i).setchanranges{j}(2)-smscan.loops(i).setchanranges{j}(1),...
-                'HorizontalAlignment','center',...
-                'Callback',{@loopcvars_eth_Callback,i,j,5});
-
-            %stepsize
-            smaux.smgui.loopcvars_sth(i,j,6) = uicontrol('Parent',parent,...
-                'Style','text',...
-                'String','Step:',...
-                'HorizontalAlignment','right');
-            smaux.smgui.loopcvars_eth(i,j,6) = uicontrol('Parent',parent,...
-                'Style','edit',...
-                'String',(smscan.loops(i).setchanranges{j}(2)-smscan.loops(i).setchanranges{j}(1))/(smscan.loops(i).npoints-1),...
-                'HorizontalAlignment','center',...
-                'Callback',{@loopcvars_eth_Callback,i,j,6});       
-        
-            for k=2:6
-                set(smaux.smgui.loopcvars_sth(i,j,k),'Position',row.paramLabel(k-1,:));
-                set(smaux.smgui.loopcvars_eth(i,j,k),'Position',row.paramEdit(k-1,:));
-            end
-        end
-    elseif j==1 % First setchan when using loop range instead of per-channel ranges
-         %minimum
-        smaux.smgui.loopcvars_sth(i,j,2) = uicontrol('Parent',parent,...
+    labels = ["Min:", "Max:", "Mid:", "Range:", "Step:"];
+    for k = 2:6
+        smaux.smgui.loopcvars_sth(i,j,k) = uicontrol('Parent',parent,...
             'Style','text',...
-            'String','Min:',...
-            'HorizontalAlignment','right');
-        smaux.smgui.loopcvars_eth(i,j,2) = uicontrol('Parent',parent,...
+            'String',labels(k-1),...
+            'HorizontalAlignment','right',...
+            'Position',row.paramLabel(k-1,:));
+        smaux.smgui.loopcvars_eth(i,j,k) = uicontrol('Parent',parent,...
             'Style','edit',...
-            'String',smscan.loops(i).rng(1),...
             'HorizontalAlignment','center',...
-            'Callback',{@loopcvarsLOCKT_eth_Callback,i,j,2});
-
-        %max
-        smaux.smgui.loopcvars_sth(i,j,3) = uicontrol('Parent',parent,...
-            'Style','text',...
-            'String','Max:',...
-            'HorizontalAlignment','right');
-        smaux.smgui.loopcvars_eth(i,j,3) = uicontrol('Parent',parent,...
-            'Style','edit',...
-            'String',smscan.loops(i).rng(2),...
-            'HorizontalAlignment','center',...
-            'Callback',{@loopcvarsLOCKT_eth_Callback,i,j,3});
-
-        %mid
-        smaux.smgui.loopcvars_sth(i,j,4) = uicontrol('Parent',parent,...
-            'Style','text',...
-            'String','Mid:',...
-            'HorizontalAlignment','right');
-        smaux.smgui.loopcvars_eth(i,j,4) = uicontrol('Parent',parent,...
-            'Style','edit',...
-            'String',mean(smscan.loops(i).rng),...
-            'HorizontalAlignment','center',...
-            'Callback',{@loopcvarsLOCKT_eth_Callback,i,j,4});
-
-        %range
-        smaux.smgui.loopcvars_sth(i,j,5) = uicontrol('Parent',parent,...
-            'Style','text',...
-            'String','Range:',...
-            'HorizontalAlignment','right');
-        smaux.smgui.loopcvars_eth(i,j,5) = uicontrol('Parent',parent,...
-            'Style','edit',...
-            'String',smscan.loops(i).rng(2)-smscan.loops(i).rng(1),...
-            'HorizontalAlignment','center',...
-            'Callback',{@loopcvarsLOCKT_eth_Callback,i,j,5});
-
-        %stepsize
-        smaux.smgui.loopcvars_sth(i,j,6) = uicontrol('Parent',parent,...
-            'Style','text',...
-            'String','Step:',...
-            'HorizontalAlignment','right');
-        smaux.smgui.loopcvars_eth(i,j,6) = uicontrol('Parent',parent,...
-            'Style','edit',...
-            'String',(smscan.loops(i).rng(2)-smscan.loops(i).rng(1))/(smscan.loops(i).npoints-1),...
-            'HorizontalAlignment','center',...
-            'Callback',{@loopcvarsLOCKT_eth_Callback,i,j,6});       
-
-        for k=2:6
-            set(smaux.smgui.loopcvars_sth(i,j,k),'Position',row.paramLabel(k-1,:));
-            set(smaux.smgui.loopcvars_eth(i,j,k),'Position',row.paramEdit(k-1,:));
-        end
-    end     
-
-
+            'Position',row.paramEdit(k-1,:),...
+            'Callback',{@loopcvars_eth_Callback,i,j,k});
+    end
+    refreshLoopChannelRange(i, j);
 end
 
 % Make the getchannel UI popup objects for loop i

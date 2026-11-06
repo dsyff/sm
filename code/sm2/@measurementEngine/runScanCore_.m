@@ -33,12 +33,14 @@ function [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapsh
 
     setchansByLoop = cell(1, nloops);
     getchansByLoop = cell(1, nloops);
+    setpointsByLoop = cell(1, nloops);
     startwaitByLoop = repmat(seconds(0), 1, nloops);
     waittimeByLoop = repmat(seconds(0), 1, nloops);
     for loopIdx = 1:nloops
         loopDef = scanObj.loops(loopIdx);
         setchansByLoop{loopIdx} = string(loopDef.setchan(:));
         getchansByLoop{loopIdx} = string(loopDef.getchan(:));
+        setpointsByLoop{loopIdx} = measurementScan.loopSetpoints(loopDef);
 
         if isfield(loopDef, "startwait") && ~isempty(loopDef.startwait)
             sw = loopDef.startwait;
@@ -143,37 +145,12 @@ function [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapsh
                 break;
             end
 
-            loopDef = scanObj.loops(loopIdx);
             setchans = setchansByLoop{loopIdx};
             if isempty(setchans)
                 continue;
             end
 
-            vals = nan(numel(setchans), 1);
-            if isfield(loopDef, "setchanranges") && ~isempty(loopDef.setchanranges) && iscell(loopDef.setchanranges)
-                num_ranges = min(numel(setchans), numel(loopDef.setchanranges));
-                for k = 1:num_ranges
-                    r = loopDef.setchanranges{k};
-                    if isempty(r)
-                        continue;
-                    end
-                    if npoints(loopIdx) > 1 && numel(r) >= 2
-                        vals(k) = r(1) + (r(2) - r(1)) * (count(loopIdx) - 1) / (npoints(loopIdx) - 1);
-                    else
-                        vals(k) = r(1);
-                    end
-                end
-                vals(isnan(vals)) = count(loopIdx);
-            elseif isfield(loopDef, "rng") && ~isempty(loopDef.rng) && numel(loopDef.rng) >= 2
-                r = loopDef.rng;
-                if npoints(loopIdx) > 1
-                    vals(:) = r(1) + (r(2) - r(1)) * (count(loopIdx) - 1) / (npoints(loopIdx) - 1);
-                else
-                    vals(:) = r(1);
-                end
-            else
-                vals(:) = count(loopIdx);
-            end
+            vals = setpointsByLoop{loopIdx}(count(loopIdx), :).';
 
             if isempty(batchSetChans)
                 batchSetChans = setchans;

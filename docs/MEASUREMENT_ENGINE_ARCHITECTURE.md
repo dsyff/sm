@@ -191,7 +191,10 @@ Worker scan functions do not package full temp-save payloads. During worker scan
 - mode flag (`"safe"`/`"turbo"`)
 - timing fields (`startTime`, `endTime`, `duration`) filled by `measurementEngine`
 
-Legacy scan structs are converted via `measurementScan.fromLegacy(...)`.
+Current scan structs are validated via `measurementScan.fromStruct(...)`.
+Each loop requires `npoints`, `setchan`, and one numeric `[start end]` entry in
+`setchanranges` per set channel. Get-only loops use an empty range cell array.
+Older range formats and point lists are rejected; there is no automatic conversion.
 
 If a scan includes any legacy "get constants" entries (`consts(k).set == 0`),
 `measurementEngine.run(...)` refreshes them once at run start (after applying
@@ -384,7 +387,7 @@ At the end of a run:
 
 - `code/sm2/@measurementEngine/measurementEngine.m`: orchestration, worker protocol entry points, and method declarations.
 - `code/sm2/@measurementEngine/runWorkerCore_.m`, `runScanCore_.m`, `runTurboScanCore_.m`, `runSafeScanCore_.m`, `saveFinal_.m`, `engineWorkerMain_.m`: large engine methods split into separate class-folder files.
-- `code/sm2/measurementScan.m`: scan abstraction + legacy conversion.
+- `code/sm2/measurementScan.m`: scan abstraction + current-format validation.
 - `code/sm2/instrumentRackRecipe.m`: worker rack construction recipe.
 - `code/sm2/instrumentWorker.m`: shared request/reply session object for instrument-owned workers.
 - `code/sm2/requestWorkerSpawn.m`: lower-level worker→client spawn helper.
