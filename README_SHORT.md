@@ -2,6 +2,8 @@
 
 MATLAB R2024a+.
 
+**Architecture rule: use virtual instruments for complex functionality beyond simple device get/set operations. Do not modify engine code unless absolutely necessary; first compose the existing instrument and rack APIs.**
+
 Quick start:
 1. Run install script, or download repo to `C:\Users\<you>\Desktop\sm-dev` (or `sm-main` if on main branch).
 2. Copy example main script `demos/demo.m` to outside this repo. Edit:
@@ -15,6 +17,7 @@ Quick start:
 3. Run.
 
 Key concepts:
+- Arbitrary setpoint lists: use the write-only `index` of `virtualInstrument_array`; scan 1..N with N points. See [array sweeps](docs/ARBITRARY_ARRAY_SWEEPS.md).
 - Vector channels are faster than separate scalar reads: `XTheta` is faster than `X` + `Theta`. Saved/plotted as scalars: `XTheta_1` = `X`, `XTheta_2` = `Theta`.
 - The measurement engine runs in a separate process.
 - Scan GUI `Run` = safe mode. Point-by-point updates. Slower, safer. Use for gate-range tests.

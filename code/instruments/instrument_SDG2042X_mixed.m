@@ -7,26 +7,30 @@ classdef instrument_SDG2042X_mixed < instrumentInterface
     % matching the approach in temp/SDG2042X/SDG2042X_test.m.
     %
     % Channels (setWrite records targets; reads return last applied values):
-    % - amplitude_1..25 (Vpp)
-    % - phase_1..25 (deg)
-    % - frequency_1..25 (Hz)
+    % - amplitude_1..72 (Vpp), phase_1..72 (deg), frequency_1..72 (Hz)
+    % - on_1..72 (0/1; disabling a tone preserves its other settings)
     % - global_phase_offset (deg)
+    % - waveform: [A1; phase1; f1; on1; ...; A72; phase72; f72; on72; globalPhase]
+    % - enabled: all 72 on/off values
+    % - resync: set 1 to resynchronize the master; get 1 when no request is pending
     %
     % One setCheck uploads all pending target changes together.
 
     properties (Access = private)
-        targetToneSettings (25, 3) double = zeros(25, 3);
-        currentHardwareToneSettings (25, 3) double = zeros(25, 3);
+        targetToneSettings (72, 4) double = [zeros(72, 3), ones(72, 1)];
+        currentHardwareToneSettings (72, 4) double = [zeros(72, 3), ones(72, 1)];
         targetGlobalPhaseOffsetDeg (1, 1) double = 0;
         currentHardwareGlobalPhaseOffsetDeg (1, 1) double = 0;
         targetStateNeedsHardwareCheck (1, 1) logical = false;
+        resyncPending (1, 1) logical = false;
+        waveformNeedsReapply (1, 1) logical = false;
 
         waveformName (1, 1) string = "DDS_MIX";
     end
 
     properties (Constant, Access = private)
         arbAmplitudeMultiplier (1, 1) double = 2;
-        maxTones (1, 1) double = 25;
+        maxTones (1, 1) double = 72;
     end
 
     properties (SetAccess = immutable, GetAccess = private)
@@ -60,8 +64,12 @@ classdef instrument_SDG2042X_mixed < instrumentInterface
                 obj.addChannel(string(sprintf("amplitude_%d", sineIndex)));
                 obj.addChannel(string(sprintf("phase_%d", sineIndex)));
                 obj.addChannel(string(sprintf("frequency_%d", sineIndex)));
+                obj.addChannel("on_" + string(sineIndex));
             end
             obj.addChannel("global_phase_offset");
+            obj.addChannel("waveform", 4 * obj.maxTones + 1);
+            obj.addChannel("enabled", obj.maxTones);
+            obj.addChannel("resync");
 
             obj.initializeInstrument();
         end
@@ -74,14 +82,11 @@ classdef instrument_SDG2042X_mixed < instrumentInterface
             % to apply new settings. In practice, toggling CASCADE OFF->ON on the
             % master achieves this in a fully-remote workflow.
             %
-            % This method only acts when internalTimebase == true (master).
+            % Only a master can execute this action; the virtual instrument coordinates it.
             if ~obj.internalTimebase
-                return;
+                error("SDG2042X:NotMaster", "Resync must be requested on the CASCADE master.");
             end
             handle = obj.communicationHandle;
-            if isempty(handle)
-                return;
-            end
 
             writeline(handle, "CASCADE STATE,OFF,MODE,MASTER");
             pause(0.05);
@@ -95,25 +100,61 @@ classdef instrument_SDG2042X_mixed < instrumentInterface
         end
 
         function getValues = getReadChannelHelper(obj, channelIndex)
-            if channelIndex <= 3 * obj.maxTones
+            if channelIndex <= 4 * obj.maxTones
                 idx0 = channelIndex - 1;
-                groupIdx = floor(idx0 / 3) + 1; % 1..25
-                typeIdx = mod(idx0, 3) + 1;     % 1..3
+                groupIdx = floor(idx0 / 4) + 1;
+                typeIdx = mod(idx0, 4) + 1;
                 getValues = obj.currentHardwareToneSettings(groupIdx, typeIdx);
                 return;
             end
 
-            getValues = obj.currentHardwareGlobalPhaseOffsetDeg;
+            switch channelIndex - 4 * obj.maxTones
+                case 1
+                    getValues = obj.currentHardwareGlobalPhaseOffsetDeg;
+                case 2
+                    getValues = [reshape(obj.currentHardwareToneSettings.', [], 1); obj.currentHardwareGlobalPhaseOffsetDeg];
+                case 3
+                    getValues = obj.currentHardwareToneSettings(:, 4);
+                case 4
+                    getValues = double(~obj.resyncPending);
+            end
         end
 
         function setWriteChannelHelper(obj, channelIndex, setValues)
-            if channelIndex <= 3 * obj.maxTones
+            if any(~isfinite(setValues)) || ~isreal(setValues)
+                error("SDG2042X:InvalidSettings", "Tone settings must be finite real numbers.");
+            end
+            if channelIndex <= 4 * obj.maxTones
                 idx0 = channelIndex - 1;
-                groupIdx = floor(idx0 / 3) + 1; % 1..25
-                typeIdx = mod(idx0, 3) + 1;     % 1..3
+                groupIdx = floor(idx0 / 4) + 1;
+                typeIdx = mod(idx0, 4) + 1;
+                if (any(typeIdx == [1 3]) && setValues < 0) || ...
+                        (typeIdx == 4 && ~any(setValues == [0 1]))
+                    error("SDG2042X:InvalidSettings", "Amplitude and frequency must be nonnegative; on must be 0 or 1.");
+                end
                 obj.targetToneSettings(groupIdx, typeIdx) = setValues;
             else
-                obj.targetGlobalPhaseOffsetDeg = setValues;
+                switch channelIndex - 4 * obj.maxTones
+                    case 1
+                        obj.targetGlobalPhaseOffsetDeg = setValues;
+                    case 2
+                        tones = reshape(setValues(1:end-1), 4, []).';
+                        if any(tones(:, [1 3]) < 0, "all") || any(~ismember(tones(:, 4), [0 1]))
+                            error("SDG2042X:InvalidSettings", "Amplitude and frequency must be nonnegative; on must be 0 or 1.");
+                        end
+                        obj.targetToneSettings = tones;
+                        obj.targetGlobalPhaseOffsetDeg = setValues(end);
+                    case 3
+                        if any(~ismember(setValues, [0 1]))
+                            error("SDG2042X:InvalidSettings", "Enabled values must be 0 or 1.");
+                        end
+                        obj.targetToneSettings(:, 4) = setValues;
+                    case 4
+                        if setValues ~= 1
+                            error("SDG2042X:InvalidResync", "Set resync to 1 to request master synchronization.");
+                        end
+                        obj.resyncPending = true;
+                end
             end
             obj.targetStateNeedsHardwareCheck = true;
         end
@@ -128,9 +169,13 @@ classdef instrument_SDG2042X_mixed < instrumentInterface
 
         function TF = setCheckChannelHelper(obj, channelIndex, channelLastSetValues)
             if obj.targetStateNeedsHardwareCheck
-                waveformPending = obj.hasPendingWaveform();
+                waveformPending = obj.waveformNeedsReapply || obj.hasPendingWaveform();
                 if waveformPending
+                    obj.waveformNeedsReapply = true; % Partial I/O must be reapplied even after a target rollback.
                     obj.uploadMixedWaveformDDS();
+                end
+                if obj.resyncPending && channelIndex == 4 * obj.maxTones + 4
+                    obj.cascadeResyncOnMaster();
                 end
                 if ~obj.areOutputsOn()
                     TF = false;
@@ -139,18 +184,15 @@ classdef instrument_SDG2042X_mixed < instrumentInterface
                 if waveformPending
                     obj.currentHardwareToneSettings = obj.targetToneSettings;
                     obj.currentHardwareGlobalPhaseOffsetDeg = obj.targetGlobalPhaseOffsetDeg;
+                    obj.waveformNeedsReapply = false;
                 end
-                obj.targetStateNeedsHardwareCheck = false;
+                if channelIndex == 4 * obj.maxTones + 4
+                    obj.resyncPending = false;
+                end
+                obj.targetStateNeedsHardwareCheck = obj.resyncPending;
             end
 
-            if channelIndex <= 3 * obj.maxTones
-                idx0 = channelIndex - 1;
-                groupIdx = floor(idx0 / 3) + 1;
-                typeIdx = mod(idx0, 3) + 1;
-                TF = obj.currentHardwareToneSettings(groupIdx, typeIdx) == channelLastSetValues;
-            else
-                TF = obj.currentHardwareGlobalPhaseOffsetDeg == channelLastSetValues;
-            end
+            TF = isequal(obj.getReadChannelHelper(channelIndex), channelLastSetValues);
         end
     end
 
@@ -210,11 +252,6 @@ classdef instrument_SDG2042X_mixed < instrumentInterface
                 error("SDG2042X communicationHandle is empty; cannot upload waveform.");
             end
 
-            % Keep outputs disabled during the entire update (upload + config),
-            % then enable both together at the end.
-            writeline(handle, "C1:OUTP OFF");
-            writeline(handle, "C2:OUTP OFF");
-
             f0 = obj.uploadFundamentalFrequencyHz;
             numPoints = obj.waveformArraySize;
 
@@ -226,6 +263,9 @@ classdef instrument_SDG2042X_mixed < instrumentInterface
             mixedData = zeros(1, numPoints);
             globalOffsetDeg = obj.targetGlobalPhaseOffsetDeg;
             for sineIndex = 1:obj.maxTones
+                if obj.targetToneSettings(sineIndex, 4) == 0
+                    continue;
+                end
                 ampVpp = obj.targetToneSettings(sineIndex, 1);
                 phaseDeg = obj.targetToneSettings(sineIndex, 2);
                 freqHz = obj.targetToneSettings(sineIndex, 3);
@@ -256,6 +296,10 @@ classdef instrument_SDG2042X_mixed < instrumentInterface
 
             dataCH1 = int16(round(mixedData * dacScaleFactor));
 
+            % Validate/synthesize before touching the outputs.
+            writeline(handle, "C1:OUTP OFF");
+            writeline(handle, "C2:OUTP OFF");
+
             % Upload a SINGLE waveform, then reference it from both channels.
             obj.uploadWaveformBinary("C1", obj.waveformName, dataCH1);
 
@@ -269,6 +313,7 @@ classdef instrument_SDG2042X_mixed < instrumentInterface
 
             writeline(handle, "C1:OUTP ON");
             writeline(handle, "C2:OUTP ON");
+            % The virtual coordinator requests resync after BOTH generators finish.
         end
 
         function configureDDSStatic(obj)

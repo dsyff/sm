@@ -90,6 +90,10 @@ E4980AL_GPIB = 6; %E4980AL LCR meter for strain controller
 BK889B_Serial = "COM3";
 
 MFLI_Address = "dev30037";
+servoPot1k_1_Serial = "COM3";
+servoPot1k_1_BridgeId = ""; % ESP32 board ID when using the USB servo bridge.
+servoPot1k_2_Serial = "COM6";
+servoPot1k_2_BridgeId = "";
 SDG2042X_mixed_Address = "USB0::0xF4EC::0xEE38::0123456789::0::INSTR";
 SDG2042X_pure_Address = "USB0::0xF4EC::0x1102::SDG2XCAD4R3406::0::INSTR";
 SDG2042X_mixed_TARB_Address = SDG2042X_mixed_Address;
@@ -192,17 +196,30 @@ E4980AL_Use = 0;
 BK889B_Use = 0;
 
 MFLI_Use = 0;
+servoPot1k_1_Use = 0;
+servoPot1k_2_Use = 0;
 SDG2042X_mixed_Use = 0;
 SDG2042X_pure_Use = 0;
 SDG2042X_mixed_TARB_Use = 0;
-n_tones = 10; % Number of mixed-generator tones added to the rack (1-25)
-if ~isnumeric(n_tones) || ~isscalar(n_tones) || ~isfinite(n_tones) || n_tones ~= fix(n_tones) || n_tones < 1 || n_tones > 25
-    error("n_tones must be an integer from 1 to 25.");
+groundDuringMixedUpload = true; % Protects mixed AND pure updates; requires both pots.
+mixedUploadSettleSeconds = 5;
+mixedFundamentalHz = 1;
+mixedCSVFile = ""; % Optional CSV path; loaded on the client after setup.
+n_tones = 10; % Scalar tone slots: 1-72 for DDS, 1-25 for TARB.
+if ~isnumeric(n_tones) || ~isscalar(n_tones) || ~isfinite(n_tones) || n_tones ~= fix(n_tones) || n_tones < 1 || n_tones > 72
+    error("n_tones must be an integer from 1 to 72.");
+end
+if SDG2042X_mixed_TARB_Use && n_tones > 25
+    error("The TARB driver supports at most 25 tones.");
 end
 
 virtual_del_V_Use = 0;
 
 virtual_nonlinear_T_Use = 0;
+
+virtual_array_Use = 0;
+virtual_array_channel = "V_bg"; % Any registered scalar set channel, including pure_f_2.
+virtual_array_values = [0, 0.1, 0.3, 0.2]; % Arbitrary order; sweep array_index = 1:4.
 
 virtual_nE_Use = 0;
 virtual_nE_V_bg_limits = [-6, 6];
@@ -1154,38 +1171,69 @@ if MFLI_Use
     end
 end
 
+% Calibrate these endpoints for the actual potentiometers before use.
+% Do not use calibrateSoftLimits: it would drive into the potentiometer stops.
+potTicks = [3420, 150]; % [0 Ohm, 1000 Ohm], 4096 ticks per revolution.
+if servoPot1k_1_Use
+    recipe.addInstrument("handle_servoPot1k_1_servo", "instrument_ST3215HS", "servoPot1k_1_servo", servoPot1k_1_Serial, ...
+        servoId_1 = 1, baudRate = 115200, bootWaitSeconds = 2, bridgeId = servoPot1k_1_BridgeId, ...
+        softMin_1_deg = potTicks(2)*360/4096, softMax_1_deg = potTicks(1)*360/4096);
+    recipe.addChannel("servoPot1k_1_servo", "position_1_deg", "pot1_pos_deg", [], [], potTicks(2)*360/4096, potTicks(1)*360/4096);
+    recipe.addChannel("servoPot1k_1_servo", "load_1_percent", "pot1_load_percent");
+    if SDG2042X_mixed_Use && groundDuringMixedUpload
+        recipe.addStatement("servoPot1k_1_servo", "rack.rackSet(""pot1_pos_deg"", " + string(potTicks(1)) + "*360/4096);");
+        recipe.addStatement("servoPot1k_1_servo", "if ~(abs(rack.rackGet(""pot1_pos_deg"") - " + string(potTicks(1)) + "*360/4096) <= 360/4096), error(""SDG2042X:PotNotGrounded"", ""Pot 1 did not reach its grounded position.""), end");
+    end
+    recipe.addVirtualInstrument("handle_servoPot1k_1", "virtualInstrument_servoPot1k", "servoPot1k_1", "servoPot1k_1", ...
+        positionChannelName = "pot1_pos_deg", tickAt0Ohm = potTicks(1), tickAtMaxOhm = potTicks(2));
+    recipe.addChannel("servoPot1k_1", "resistance_ohm", "R_pot1", [], [], 0, 1000);
+end
+if servoPot1k_2_Use
+    recipe.addInstrument("handle_servoPot1k_2_servo", "instrument_ST3215HS", "servoPot1k_2_servo", servoPot1k_2_Serial, ...
+        servoId_1 = 1, baudRate = 115200, bootWaitSeconds = 2, bridgeId = servoPot1k_2_BridgeId, ...
+        softMin_1_deg = potTicks(2)*360/4096, softMax_1_deg = potTicks(1)*360/4096);
+    recipe.addChannel("servoPot1k_2_servo", "position_1_deg", "pot2_pos_deg", [], [], potTicks(2)*360/4096, potTicks(1)*360/4096);
+    recipe.addChannel("servoPot1k_2_servo", "load_1_percent", "pot2_load_percent");
+    if SDG2042X_mixed_Use && groundDuringMixedUpload
+        recipe.addStatement("servoPot1k_2_servo", "rack.rackSet(""pot2_pos_deg"", " + string(potTicks(1)) + "*360/4096);");
+        recipe.addStatement("servoPot1k_2_servo", "if ~(abs(rack.rackGet(""pot2_pos_deg"") - " + string(potTicks(1)) + "*360/4096) <= 360/4096), error(""SDG2042X:PotNotGrounded"", ""Pot 2 did not reach its grounded position.""), end");
+    end
+    recipe.addVirtualInstrument("handle_servoPot1k_2", "virtualInstrument_servoPot1k", "servoPot1k_2", "servoPot1k_2", ...
+        positionChannelName = "pot2_pos_deg", tickAt0Ohm = potTicks(1), tickAtMaxOhm = potTicks(2));
+    recipe.addChannel("servoPot1k_2", "resistance_ohm", "R_pot2", [], [], 0, 1000);
+end
+
 if SDG2042X_mixed_Use
-    recipe.addInstrument("handle_SDG2042X_mixed", "instrument_SDG2042X_mixed", "SDG2042X_mixed", SDG2042X_mixed_Address, ...
+    if groundDuringMixedUpload && ~(servoPot1k_1_Use && servoPot1k_2_Use)
+        error("SDG2042X:MissingGroundingPots", "Mixed AWG upload grounding requires both R_pot1 and R_pot2.");
+    end
+    recipe.addInstrument("handle_SDG2042X_mixed_raw", "instrument_SDG2042X_mixed", "SDG2042X_mixed_raw", SDG2042X_mixed_Address, ...
         waveformArraySize = 2^15, ...
-        uploadFundamentalFrequencyHz = 1, ...
+        uploadFundamentalFrequencyHz = mixedFundamentalHz, ...
         internalTimebase = true);
-    recipe.addStatement("SDG2042X_mixed", "handle_SDG2042X_mixed.requireSetCheck = true;");
-    for i = 1:n_tones
-        recipe.addChannel("SDG2042X_mixed", "amplitude_" + string(i), "mix_A_" + string(i));
-        recipe.addChannel("SDG2042X_mixed", "phase_" + string(i), "mix_Th_" + string(i));
-        recipe.addChannel("SDG2042X_mixed", "frequency_" + string(i), "mix_f_" + string(i));
-    end
-    recipe.addChannel("SDG2042X_mixed", "global_phase_offset", "mix_Th");
+    recipe.addStatement("SDG2042X_mixed_raw", "handle_SDG2042X_mixed_raw.requireSetCheck = true;");
+    recipe.addChannel("SDG2042X_mixed_raw", "waveform", "SDG2042X_mixed_raw_waveform");
+    recipe.addChannel("SDG2042X_mixed_raw", "resync", "SDG2042X_mixed_raw_resync");
 end
 
+% Native sine on both pure outputs; the mixed virtual instrument coordinates the pair.
+pureSettingsChannel = "";
 if SDG2042X_pure_Use
-    recipe.addInstrument("handle_SDG2042X_pure", "instrument_SDG2042X_pure", "SDG2042X_pure", SDG2042X_pure_Address, ...
-        waveformArraySize = 2^15, ...
-        internalTimebase = false);
-    recipe.addStatement("SDG2042X_pure", "handle_SDG2042X_pure.requireSetCheck = true;");
-    for i = 1:2
-        recipe.addChannel("SDG2042X_pure", "amplitude_" + string(i), "pure_A_" + string(i));
-        recipe.addChannel("SDG2042X_pure", "phase_" + string(i), "pure_Th_" + string(i));
-        recipe.addChannel("SDG2042X_pure", "frequency_" + string(i), "pure_f_" + string(i));
+    recipe.addInstrument("handle_SDG2042X_pure_raw", "instrument_SDG2042X_pure", "SDG2042X_pure_raw", SDG2042X_pure_Address, ...
+        internalTimebase = ~logical(SDG2042X_mixed_Use));
+    recipe.addStatement("SDG2042X_pure_raw", "handle_SDG2042X_pure_raw.requireSetCheck = true;");
+    recipe.addChannel("SDG2042X_pure_raw", "settings", "SDG2042X_pure_raw_settings");
+    if SDG2042X_mixed_Use
+        pureSettingsChannel = "SDG2042X_pure_raw_settings";
+    else
+        % Standalone native generator, with no mixed master to synchronize to.
+        for i = 1:2
+            recipe.addChannel("SDG2042X_pure_raw", "amplitude_" + string(i), "pure_A_" + string(i));
+            recipe.addChannel("SDG2042X_pure_raw", "phase_" + string(i), "pure_Th_" + string(i));
+            recipe.addChannel("SDG2042X_pure_raw", "frequency_" + string(i), "pure_f_" + string(i));
+        end
+        recipe.addChannel("SDG2042X_pure_raw", "global_phase_offset", "pure_Th");
     end
-    recipe.addChannel("SDG2042X_pure", "global_phase_offset", "pure_Th");
-end
-
-% DDS CASCADE sync: after both DDS instruments are initialized, trigger a
-% master-side CASCADE re-handshake to apply any updated CASCADE settings.
-if SDG2042X_mixed_Use && SDG2042X_pure_Use
-    recipe.addStatement("SDG2042X_pure", "handle_SDG2042X_mixed.cascadeResyncOnMaster();");
-    recipe.addStatement("SDG2042X_pure", "handle_SDG2042X_pure.cascadeResyncOnMaster();");
 end
 
 if SDG2042X_mixed_TARB_Use
@@ -1203,6 +1251,47 @@ if SDG2042X_mixed_TARB_Use
 end
 
 %% Virtual Instruments
+
+if SDG2042X_mixed_Use
+    mixedPotChannels = strings(0, 1);
+    if groundDuringMixedUpload
+        mixedPotChannels = ["R_pot1"; "R_pot2"];
+    end
+    recipe.addVirtualInstrument("handle_SDG2042X_mixed", "virtualInstrument_SDG2042X_mixed", "SDG2042X_mixed", "SDG2042X_mixed", ...
+        waveformChannelName = "SDG2042X_mixed_raw_waveform", ...
+        pureSettingsChannelName = pureSettingsChannel, resyncChannelName = "SDG2042X_mixed_raw_resync", ...
+        potChannelNames = mixedPotChannels, settleSeconds = mixedUploadSettleSeconds);
+    recipe.addStatement("SDG2042X_mixed", "handle_SDG2042X_mixed.requireSetCheck = true;");
+    for i = 1:n_tones
+        recipe.addChannel("SDG2042X_mixed", "amplitude_" + string(i), "mix_A_" + string(i));
+        recipe.addChannel("SDG2042X_mixed", "phase_" + string(i), "mix_Th_" + string(i));
+        recipe.addChannel("SDG2042X_mixed", "frequency_" + string(i), "mix_f_" + string(i));
+    end
+    for i = 1:72
+        recipe.addChannel("SDG2042X_mixed", "on_" + string(i), "mix_on_" + string(i), [], [], 0, 1);
+    end
+    recipe.addChannel("SDG2042X_mixed", "global_phase_offset", "mix_Th");
+    recipe.addChannel("SDG2042X_mixed", "waveform", "SDG2042X_mixed_waveform");
+    recipe.addChannel("SDG2042X_mixed", "enabled", "mix_on");
+    recipe.addChannel("SDG2042X_mixed", "resync", "mix_resync");
+    if SDG2042X_pure_Use
+        for i = 1:2
+            recipe.addChannel("SDG2042X_mixed", "pure_amplitude_" + string(i), "pure_A_" + string(i));
+            recipe.addChannel("SDG2042X_mixed", "pure_phase_" + string(i), "pure_Th_" + string(i));
+            recipe.addChannel("SDG2042X_mixed", "pure_frequency_" + string(i), "pure_f_" + string(i));
+        end
+        recipe.addChannel("SDG2042X_mixed", "pure_global_phase_offset", "pure_Th");
+        recipe.addChannel("SDG2042X_mixed", "pure_settings", "pure_settings");
+    end
+    % Runs after both physical devices and the protective virtual channels exist.
+    recipe.addStatement("SDG2042X_mixed", "rack.rackSet(""mix_resync"", 1);");
+    recipe.addVirtualInstrument("handle_SDG2042X_nTones", "virtualInstrument_SDG2042X_nTones", "SDG2042X_nTones", "SDG2042X_nTones");
+    recipe.addChannel("SDG2042X_nTones", "n_tones", "n_tones", [], [], 0, 70);
+end
+% smloadSDG2042XCSV(); % Choose a CSV file on the client.
+% smloadSDG2042XCSV("C:\path\tones.csv"); % Optional second argument: mixed friendly name.
+% smset("mix_on_5", 0); % Mute tone 5 without changing its amplitude/frequency/phase.
+% smset("n_tones", 2); % Enable tones 3,4; disable 5..72; leave tones 1,2 alone.
 
 if virtual_gate_bg_Use
     recipe.addVirtualInstrument("handle_virtual_gate_bg", "virtualInstrument_gate", "virtual_gate_bg", "virtual_gate_bg", ...
@@ -1348,7 +1437,19 @@ if virtual_hysteresis_B_Use
 end
 
 
+if virtual_array_Use
+    recipe.addVirtualInstrument("handle_virtual_array", "virtualInstrument_array", "virtual_array", "virtual_array", ...
+        setChannelName = virtual_array_channel, values = virtual_array_values);
+    recipe.addChannel("virtual_array", "index", "array_index"); % Write-only; no ramp or index bounds.
+end
+% After setup: smeval("handle_virtual_array.setValues([0 0.2 0.1]);");
+% Change destination: smset("virtual_array", "setChannelName", "pure_f_2");
+% Sweep array_index from 1 to N with N points; out-of-range integers do nothing.
+
 %% wrap up setup
 %smready(recipe, singleThreaded = true); % Debug: run recipe on client instead of engine worker.
 %smready(recipe, verboseClient=true, verboseWorker=true); % Debug: allow logging to files.
 smready(recipe);
+if SDG2042X_mixed_Use && strlength(mixedCSVFile) > 0
+    smloadSDG2042XCSV(mixedCSVFile);
+end

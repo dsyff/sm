@@ -6,8 +6,17 @@ OVERVIEW
 --------
 The instrument system uses a layered architecture:
   - instrumentInterface      : Abstract base class for physical instruments
-  - virtualInstrumentInterface : Base class for software-only computed channels
+  - virtualInstrumentInterface : Base class for derived and coordinated controls
   - instrumentRack           : Manages multiple instruments and batch operations
+
+DESIGN RULE: Complex functionality beyond simple device get/set belongs in
+virtual instruments. Physical drivers own device commands, communication, and
+device-level verification. Virtual instruments own multi-step workflows,
+protection, synchronization between instruments, and derived controls, using
+instrumentRackProxy. Do not modify engine code unless absolutely necessary.
+First use the existing instrument/rack APIs; if a core change is unavoidable,
+document the concrete limitation or core bug and keep the change generic.
+See docs/VIRTUAL_INSTRUMENT_CREATION_GUIDE.txt.
 
 CANONICAL USER SETUP SCRIPT
 ---------------------------

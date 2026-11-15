@@ -1,5 +1,7 @@
 # sm 1.5 - MATLAB Measurement Automation System
 
+**Architecture rule: complex functionality beyond simple device get/set belongs in virtual instruments. Do not modify engine code unless absolutely necessary.** Keep device commands in physical drivers; implement sequencing, protection, synchronization between instruments, and derived controls in virtual instruments using the existing rack APIs. See [virtual instrument authoring](docs/VIRTUAL_INSTRUMENT_CREATION_GUIDE.txt).
+
 ## 🚀 QUICK START:
 - Clone or download the latest `sm-dev` or `sm-main` repository to your desktop
 - Copy the newest recipe demo (`demos/demo.m` or `demos/demo_nE.m`) and adapt it to your experiment
@@ -34,7 +36,7 @@
 - **Loading Data**: `smload` returns a `payload` struct with named channel arrays in `.channels` and set axes in `.setchannels`.
 - **Scan Ranges**: Use `loops(i).setchanranges = {[start end], ...}`, one numeric endpoint pair per set channel. Endpoints and `npoints` remain editable in the GUI; `[value value]` holds a channel constant. Use virtual instruments for nonlinear transformations. GUI, execution, and saves share this endpoint-only format. See `docs/SMBRIDGE_GUI_ARCHITECTURE.txt`.
 - **Scan Files**: Loading requires the current format. Older `rng` fields, missing range entries, point-list structs, and scalar/oversized endpoint definitions are rejected, without automatic conversion.
-- **Virtual Instruments**: Create complex scans (e.g., non-linear ramping) and parameter conversions (e.g., gate voltages to n/E)
+- **Virtual Instruments**: The default home for functionality beyond simple device get/set: coordinated updates, protection sequences, synchronization, complex scans, and parameter conversions (e.g., gate voltages to n/E). Compose physical channels through `instrumentRackProxy`; keep experiment-specific logic out of the engine.
 	- Base class `virtualInstrumentInterface` lives in `code/sm2`; concrete helpers in `code/instruments` should follow the layout shown in `instrument_demo.m`.
 - **Scan Stop**: Escape, a confirmed plot-window close, and instrument-requested safety stops follow the same graceful-stop path: finish actions and final saving still run, the stop reason is recorded, and a queue leaves its remaining entries pending.
 - **Close Button (X)**: Clicking the plot-window close “X” during a scan asks for confirmation before stopping and closing it.
@@ -71,7 +73,8 @@ recipe.slack_notification_account_email = ["you@example.com", "colleague@example
 - `docs/BREAKOUT_BOX.md` (4×8 relay-matrix firmware, USB driver and eight-contact anisotropy scan)
 - `docs/INSTRUMENT_SETUP_GUIDE.txt` (setup workflow, rack usage)
 - `docs/INSTRUMENT_CREATION_GUIDE.txt` (instrument authoring best practices)
-- `docs/SDG2042X_WAVEFORM_GENERATORS.md` (DDS, TrueARB, multi-tone, pure-tone, and CASCADE behavior)
+- `docs/SDG2042X_WAVEFORM_GENERATORS.md` (72-tone DDS, native pure sine, protected master resync, CSV loading, and unchanged TrueARB)
+- `docs/ARBITRARY_ARRAY_SWEEPS.md` (write-only index mapped to configurable arbitrary values and destination channel)
 - `docs/ANC300_CAPACITANCE_DIAGNOSTICS.md` (stick-slip capacitance diagnostics, safety, commands, and current API gap)
 - `docs/VIRTUAL_INSTRUMENT_CREATION_GUIDE.txt` (virtual instrument authoring)
 - `docs/MEASUREMENT_ENGINE_ARCHITECTURE.md` (engine/recipe/safe/turbo architecture + worker protocol)

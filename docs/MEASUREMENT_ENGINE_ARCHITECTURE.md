@@ -2,6 +2,8 @@
 
 ## Overview
 
+**Extension rule: complex functionality beyond simple device get/set belongs in virtual instruments. Do not modify engine code unless absolutely necessary.** Use the existing instrument/rack APIs for coordinated updates, protection, synchronization between devices, and derived controls. An unavoidable core change must address a documented API limitation or core bug and remain generic. See [virtual instrument authoring](VIRTUAL_INSTRUMENT_CREATION_GUIDE.txt).
+
 `measurementEngine` is the client-side orchestrator that runs scans against an `instrumentRack`.
 It supports:
 

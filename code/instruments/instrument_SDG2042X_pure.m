@@ -1,132 +1,100 @@
 classdef instrument_SDG2042X_pure < instrumentInterface
-    % SDG2042X 2-channel pure-tone uploader using DDS (ARB frequency) mode.
-    %
-    % This implementation is intentionally a 2-channel specialization of
-    % instrument_SDG2042X_mixed, preserving the same DDS/ARB semantics and SCPI
-    % command ordering/settings.
-    %
-    % Frequency semantics (matches instrument_SDG2042X_mixed):
-    % - A single uploaded waveform period corresponds to 1 / uploadFundamentalFrequencyHz.
-    % - Each channel's tone frequency is encoded in the uploaded waveform as
-    %   sin(2*pi*frequency_ch*t + phase_ch).
-    % - :BSWV FRQ is set to uploadFundamentalFrequencyHz on BOTH channels.
-    %
-    % Note: With a one-period uploaded waveform, the output is strictly periodic
-    % (spectrally pure) when frequency_ch is an integer multiple of
-    % uploadFundamentalFrequencyHz.
-    %
-    % Channels (setWrite records targets; reads return last applied values):
-    % - amplitude_1..2 (Vpp)
-    % - phase_1..2 (deg)
-    % - frequency_1..2 (Hz)
-    % - global_phase_offset (deg)
-    %
-    % One setCheck uploads each physical channel whose target changed.
+    % Two native SINE outputs. No ARB samples or amplitude multiplier.
+    % amplitude_N is HiZ Vpp; zero disables that output. frequency_N is Hz.
+    % setWrite caches targets; setCheck applies all pending changes together.
+    % Reads report the last successfully applied settings, not live BSWV data.
+    % The coordinating virtual instrument owns master resync after updates.
 
     properties (Access = private)
-        targetToneSettings (2, 3) double = zeros(2, 3);
-        currentHardwareToneSettings (2, 3) double = zeros(2, 3);
-        targetGlobalPhaseOffsetDeg (1, 1) double = 0;
-        currentHardwareGlobalPhaseOffsetDeg (1, 1) double = 0;
-        targetStateNeedsHardwareCheck (1, 1) logical = false;
-
-        waveformNameCH1 (1, 1) string = "DDS_PURE_CH1";
-        waveformNameCH2 (1, 1) string = "DDS_PURE_CH2";
-    end
-
-    properties (Constant, Access = private)
-        arbAmplitudeMultiplier (1, 1) double = 2;
-    end
-
-    properties (SetAccess = immutable, GetAccess = private)
-        waveformArraySize (1, 1) double
-        uploadFundamentalFrequencyHz (1, 1) double
-        internalTimebase (1, 1) logical
+        targetSettings (7, 1) double = [0; 0; 1; 0; 0; 1; 0]
+        appliedSettings (7, 1) double = nan(7, 1)
+        updatePending (1, 1) logical = false
+        outputNeedsReapply (1, 2) logical = [false false]
     end
 
     methods
-        function obj = instrument_SDG2042X_pure(address, NameValueArgs)
+        function obj = instrument_SDG2042X_pure(address, options)
             arguments
                 address (1, 1) string {mustBeNonzeroLengthText}
-                NameValueArgs.waveformArraySize (1, 1) double {mustBePositive, mustBeInteger} = 2e5
-                NameValueArgs.uploadFundamentalFrequencyHz (1, 1) double {mustBePositive} = 1
-                NameValueArgs.internalTimebase (1, 1) logical = true
+                options.internalTimebase (1, 1) logical = true
             end
             obj@instrumentInterface();
             obj.writeCommandInterval = seconds(5);
-
-            obj.waveformArraySize = double(NameValueArgs.waveformArraySize);
-            obj.uploadFundamentalFrequencyHz = NameValueArgs.uploadFundamentalFrequencyHz;
-            obj.internalTimebase = NameValueArgs.internalTimebase;
-
-            handle = visadev(address);
-            configureTerminator(handle, "LF");
-
             obj.address = address;
-            obj.communicationHandle = handle;
-
-            for sineIndex = 1:2
-                obj.addChannel(string(sprintf("amplitude_%d", sineIndex)));
-                obj.addChannel(string(sprintf("phase_%d", sineIndex)));
-                obj.addChannel(string(sprintf("frequency_%d", sineIndex)));
+            obj.communicationHandle = visadev(address);
+            configureTerminator(obj.communicationHandle, "LF");
+            for channel = 1:2
+                obj.addChannel("amplitude_" + channel);
+                obj.addChannel("phase_" + channel);
+                obj.addChannel("frequency_" + channel);
             end
             obj.addChannel("global_phase_offset");
+            obj.addChannel("settings", 7); % [A1; phase1; f1; A2; phase2; f2; globalPhase]
 
-            obj.initializeInstrument();
-        end
-
-        function cascadeResyncOnMaster(obj)
-            % Force a CASCADE re-handshake by cycling CASCADE state.
-            %
-            % Siglent application notes indicate that after changing CASCADE settings
-            % (e.g., SLAVE delay), a "Sync Devices" action is required on the MASTER
-            % to apply new settings. In practice, toggling CASCADE OFF->ON on the
-            % master achieves this in a fully-remote workflow.
-            %
-            % This method only acts when internalTimebase == true (master).
-            if ~obj.internalTimebase
-                return;
+            h = obj.communicationHandle;
+            writeline(h, "*RST");
+            pause(0.5);
+            if options.internalTimebase
+                source = "INT";
+                mode = "MASTER";
+            else
+                source = "EXT";
+                mode = "SLAVE";
             end
-            handle = obj.communicationHandle;
-            if isempty(handle)
-                return;
+            for channel = 1:2
+                prefix = "C" + channel;
+                writeline(h, prefix + ":OUTP OFF");
+                writeline(h, prefix + ":ROSC:SOUR " + source);
+                writeline(h, prefix + ":OUTP LOAD,HZ");
             end
-
-            writeline(handle, "CASCADE STATE,OFF,MODE,MASTER");
+            obj.setWriteChannel("settings", obj.targetSettings);
+            if ~obj.setCheckChannel("settings")
+                error("SDG2042X:InitializationFailed", "Pure outputs did not reach their initial OFF state.");
+            end
+            writeline(h, "CASCADE STATE,OFF");
             pause(0.05);
-            writeline(handle, "CASCADE STATE,ON,MODE,MASTER");
+            writeline(h, "CASCADE STATE,ON,MODE," + mode);
+            pause(2);
+        end
+    end
+
+    methods (Static)
+        function validateSettings(settings)
+            % Shared by the raw driver and its virtual coordinator before I/O.
+            amplitude = settings([1 4]);
+            frequency = settings([3 6]);
+            maxAmplitude = 20 - 10 * (frequency > 20e6);
+            if ~isreal(settings) || any(~isfinite(settings)) || ...
+                    any(frequency < 1e-6 | frequency > 40e6) || ...
+                    any(amplitude < 0 | amplitude > maxAmplitude | (amplitude > 0 & amplitude < 0.002))
+                error("SDG2042X:InvalidPureSettings", ...
+                    "Require finite real settings, 1 uHz..40 MHz, and amplitude 0 (OFF) or 2 mVpp..20 Vpp HiZ (10 Vpp above 20 MHz).");
+            end
         end
     end
 
     methods (Access = ?instrumentInterface)
         function getWriteChannelHelper(~, ~)
-            % Cached-only instrument: no I/O.
         end
 
-        function getValues = getReadChannelHelper(obj, channelIndex)
-            if channelIndex <= 6
-                idx0 = channelIndex - 1;
-                groupIdx = floor(idx0 / 3) + 1; % 1..2
-                typeIdx = mod(idx0, 3) + 1;     % 1..3
-                getValues = obj.currentHardwareToneSettings(groupIdx, typeIdx);
-                return;
+        function values = getReadChannelHelper(obj, channelIndex)
+            if channelIndex == 8
+                values = obj.appliedSettings;
+            else
+                values = obj.appliedSettings(channelIndex);
             end
-
-            getValues = obj.currentHardwareGlobalPhaseOffsetDeg;
         end
 
-        function setWriteChannelHelper(obj, channelIndex, setValues)
-            if channelIndex <= 6
-                idx0 = channelIndex - 1;
-                groupIdx = floor(idx0 / 3) + 1; % 1..2
-                typeIdx = mod(idx0, 3) + 1;     % 1..3
-                obj.targetToneSettings(groupIdx, typeIdx) = setValues;
-                obj.targetStateNeedsHardwareCheck = true;
-                return;
+        function setWriteChannelHelper(obj, channelIndex, values)
+            updated = obj.targetSettings;
+            if channelIndex == 8
+                updated = values;
+            else
+                updated(channelIndex) = values;
             end
-
-            obj.targetGlobalPhaseOffsetDeg = setValues;
-            obj.targetStateNeedsHardwareCheck = true;
+            obj.validateSettings(updated);
+            obj.targetSettings = updated;
+            obj.updatePending = true;
         end
 
         function TF = setWriteRequiresCommandInterval(~, ~, ~)
@@ -134,235 +102,50 @@ classdef instrument_SDG2042X_pure < instrumentInterface
         end
 
         function TF = setCheckRequiresCommandInterval(obj, ~, ~)
-            TF = obj.targetStateNeedsHardwareCheck;
+            TF = obj.updatePending;
         end
 
-        function TF = setCheckChannelHelper(obj, channelIndex, channelLastSetValues)
-            if obj.targetStateNeedsHardwareCheck
-                pendingChannels = obj.pendingHardwareChannels();
-                if any(pendingChannels)
-                    for chIdx = find(pendingChannels).'
-                        obj.uploadPureWaveformDDS(chIdx);
+        function TF = setCheckChannelHelper(obj, channelIndex, expected)
+            if obj.updatePending
+                changed = obj.outputNeedsReapply | ...
+                    any(reshape(obj.targetSettings(1:6) ~= obj.appliedSettings(1:6), 3, 2), 1);
+                if obj.targetSettings(7) ~= obj.appliedSettings(7)
+                    changed(:) = true;
+                end
+                h = obj.communicationHandle;
+                for channel = find(changed)
+                    first = 3 * (channel - 1) + 1;
+                    amplitude = obj.targetSettings(first);
+                    phase = mod(mod(obj.targetSettings(first + 1), 360) + mod(obj.targetSettings(7), 360), 360);
+                    frequency = obj.targetSettings(first + 2);
+                    prefix = "C" + channel;
+                    obj.outputNeedsReapply(channel) = true; % Cleared only after successful checks.
+                    writeline(h, prefix + ":OUTP OFF");
+                    % Native SINE cannot have zero amplitude: leave its output OFF.
+                    writeline(h, sprintf("%s:BSWV WVTP,SINE,FRQ,%.12g,AMP,%.12g,OFST,0,PHSE,%.12g", ...
+                        prefix, frequency, max(amplitude, 0.002), phase));
+                    if amplitude > 0
+                        writeline(h, prefix + ":OUTP ON");
                     end
                 end
-                if ~obj.areOutputsOn()
-                    TF = false;
-                    return;
+                for channel = 1:2
+                    prefix = "C" + channel;
+                    writeline(h, prefix + ":OUTP?");
+                    reply = strtrim(string(readline(h)));
+                    state = regexp(reply, "^" + prefix + ":OUTP (ON|OFF)(?:,|$)", "tokens", "once");
+                    if isempty(state)
+                        error("SDG2042X:InvalidOutputReply", "Unexpected output reply: %s", reply);
+                    end
+                    if (string(state{1}) == "ON") ~= (obj.targetSettings(3 * channel - 2) > 0)
+                        TF = false;
+                        return;
+                    end
                 end
-                if any(pendingChannels)
-                    obj.currentHardwareToneSettings(pendingChannels, :) = obj.targetToneSettings(pendingChannels, :);
-                    obj.currentHardwareGlobalPhaseOffsetDeg = obj.targetGlobalPhaseOffsetDeg;
-                end
-                obj.targetStateNeedsHardwareCheck = false;
+                obj.appliedSettings = obj.targetSettings;
+                obj.outputNeedsReapply(:) = false;
+                obj.updatePending = false;
             end
-
-            if channelIndex <= 6
-                idx0 = channelIndex - 1;
-                groupIdx = floor(idx0 / 3) + 1;
-                typeIdx = mod(idx0, 3) + 1;
-                TF = obj.currentHardwareToneSettings(groupIdx, typeIdx) == channelLastSetValues;
-            else
-                TF = obj.currentHardwareGlobalPhaseOffsetDeg == channelLastSetValues;
-            end
-        end
-    end
-
-    methods (Access = private)
-        function pendingChannels = pendingHardwareChannels(obj)
-            pendingChannels = any(obj.targetToneSettings ~= obj.currentHardwareToneSettings, 2);
-            if obj.targetGlobalPhaseOffsetDeg ~= obj.currentHardwareGlobalPhaseOffsetDeg
-                pendingChannels(:) = true;
-            end
-        end
-
-        function TF = areOutputsOn(obj)
-            handle = obj.communicationHandle;
-            if isempty(handle)
-                TF = false;
-                return;
-            end
-
-            TF = obj.queryChannelOutputOn("C1") && obj.queryChannelOutputOn("C2");
-        end
-
-        function TF = queryChannelOutputOn(obj, channelPrefix)
-            handle = obj.communicationHandle;
-            writeline(handle, channelPrefix + ":OUTP?");
-            resp = strtrim(string(readline(handle)));
-            respUpper = upper(resp);
-            TF = contains(respUpper, "ON") && ~contains(respUpper, "OFF");
-        end
-
-        function initializeInstrument(obj)
-            % Reset, perform static DDS configuration, then upload initial all-zero waveforms.
-            handle = obj.communicationHandle;
-            if isempty(handle)
-                return;
-            end
-
-            writeline(handle, "*RST");
-            pause(0.5);
-
-            obj.configureDDSStatic();
-
-            % Use the standard per-channel upload path for the initial upload.
-            % With default target settings, this naturally uploads all-zeros.
-            obj.uploadPureWaveformDDS(1);
-            obj.uploadPureWaveformDDS(2);
-
-            % Set CASCADE master/slave after the initial waveform upload.
-            % Some SDG firmwares behave more reliably when CASCADE mode is set
-            % after waveform memory has been initialized by an upload.
-            obj.setCascadeModeFromInternalTimebase();
-
-            pause(2);
-        end
-
-        function uploadPureWaveformDDS(obj, chIdx)
-            handle = obj.communicationHandle;
-            if isempty(handle)
-                error("SDG2042X communicationHandle is empty; cannot upload waveform.");
-            end
-
-            channelPrefix = "C" + string(chIdx);
-            waveformName = obj.getWaveformNameForChannel(chIdx);
-
-            % Only gate the channel we are updating.
-            writeline(handle, channelPrefix + ":OUTP OFF");
-
-            f0 = obj.uploadFundamentalFrequencyHz;
-            numPoints = obj.waveformArraySize;
-
-            % Build one-period waveform (period = 1/f0). This matches the
-            % normalized construction in SDG2042X_test.m but supports f0 ~= 1.
-            fs = numPoints * f0;
-            t = (0:numPoints-1) ./ fs; % seconds over one period
-
-            globalOffsetDeg = obj.targetGlobalPhaseOffsetDeg;
-
-            ampVpp = obj.targetToneSettings(chIdx, 1);
-            phaseDeg = obj.targetToneSettings(chIdx, 2);
-            freqHz = obj.targetToneSettings(chIdx, 3);
-            phaseRad = (phaseDeg + globalOffsetDeg) * pi / 180;
-            waveformData = (ampVpp / 2) * sin(2 * pi * freqHz * t + phaseRad);
-
-            % Remove any residual numerical DC so that OFST can stay at 0 V.
-            waveformData = waveformData - mean(waveformData);
-
-            maxAbsValue = max(abs(waveformData));
-            % Instrument amplitude (Vpp) defines the full-scale mapping of the DAC.
-            % To reproduce the waveform in absolute volts, set AMP to 2*maxAbsValue.
-            vppForInstrument = 2 * maxAbsValue;
-            if maxAbsValue == 0
-                vppForInstrument = 0.002;
-            end
-            % For reference/debugging only: actual peak-to-peak of the synthesized waveform.
-            actualVpp = max(waveformData) - min(waveformData); %#ok<NASGU>
-
-            dacFullScale = double(intmax("int16")); % 32767
-            if maxAbsValue == 0
-                dacScaleFactor = 0;
-            else
-                dacScaleFactor = dacFullScale / maxAbsValue;
-            end
-
-            dataInt16 = int16(round(waveformData * dacScaleFactor));
-
-            obj.uploadWaveformBinary(channelPrefix, waveformName, dataInt16);
-
-            % Per-update configuration: only amplitude must change.
-            obj.setChannelAmplitudeVpp(chIdx, vppForInstrument);
-
-            % Re-select the waveform after upload so the active output refreshes.
-            % Without this, the instrument can keep using the previously-cached ARB.
-            writeline(handle, channelPrefix + ":ARWV NAME," + waveformName);
-
-            writeline(handle, channelPrefix + ":OUTP ON");
-        end
-
-        function configureDDSStatic(obj)
-            handle = obj.communicationHandle;
-            if obj.internalTimebase
-                rosc = "INT";
-            else
-                rosc = "EXT";
-            end
-
-            % Configure both channels identically for DDS/ARB mode.
-            writeline(handle, "C1:ROSC:SOUR " + rosc);
-            writeline(handle, "C2:ROSC:SOUR " + rosc);
-
-            % Many SDG firmwares accept this to explicitly select DDS mode.
-            % If a given unit does not support it, comment it out.
-            writeline(handle, "C1:SRATE MODE,DDS");
-            writeline(handle, "C2:SRATE MODE,DDS");
-
-            writeline(handle, "C1:OUTP LOAD,HZ");
-            writeline(handle, "C2:OUTP LOAD,HZ");
-
-            writeline(handle, "C1:BSWV WVTP,ARB");
-            writeline(handle, "C2:BSWV WVTP,ARB");
-
-            f0 = obj.uploadFundamentalFrequencyHz;
-            writeline(handle, string(sprintf("C1:BSWV FRQ,%g", f0)));
-            writeline(handle, string(sprintf("C2:BSWV FRQ,%g", f0)));
-
-            writeline(handle, "C1:BSWV OFST,0");
-            writeline(handle, "C2:BSWV OFST,0");
-            writeline(handle, "C1:BSWV PHSE,0");
-            writeline(handle, "C2:BSWV PHSE,0");
-        end
-
-        function setCascadeModeFromInternalTimebase(obj)
-            handle = obj.communicationHandle;
-            if isempty(handle)
-                return;
-            end
-
-            if obj.internalTimebase
-                mode = "MASTER";
-            else
-                mode = "SLAVE";
-            end
-
-            % Cycle CASCADE state to force the new mode to take effect.
-            writeline(handle, "CASCADE STATE,OFF");
-            pause(0.05);
-            writeline(handle, "CASCADE STATE,ON,MODE," + mode);
-            pause(0.05);
-        end
-
-        function setChannelAmplitudeVpp(obj, chIdx, vpp)
-            handle = obj.communicationHandle;
-            scaledVpp = vpp * obj.arbAmplitudeMultiplier;
-            writeline(handle, string(sprintf("C%d:BSWV AMP,%.4f", chIdx, scaledVpp)));
-        end
-
-        function waveformName = getWaveformNameForChannel(obj, chIdx)
-            if chIdx == 1
-                waveformName = obj.waveformNameCH1;
-            else
-                waveformName = obj.waveformNameCH2;
-            end
-        end
-
-        function uploadWaveformBinary(obj, channelPrefix, waveformName, dataInt16)
-            handle = obj.communicationHandle;
-
-            dataBytes = typecast(dataInt16, "uint8");
-
-            commandStr = channelPrefix + ":WVDT WVNM," + waveformName + ",WAVEDATA,";
-            terminatorBytes = uint8(10);
-
-            commandBytes = unicode2native(commandStr, "UTF-8");
-            fullMessage = [commandBytes, dataBytes, terminatorBytes];
-
-            maxBytes = 16 * 1024 * 1024;
-            if numel(fullMessage) > maxBytes
-                error("Final upload command length %d bytes exceeds 16 MB limit (%d bytes). Reduce waveformArraySize and retry.", numel(fullMessage), maxBytes);
-            end
-
-            write(handle, fullMessage, "uint8");
+            TF = isequal(obj.getReadChannelHelper(channelIndex), expected);
         end
     end
 end

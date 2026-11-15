@@ -17,3 +17,8 @@
 
 ## 4) Agent-generated artifacts
 - Store agent-generated images/screenshots for the user in `temp/` inside the workspace (git-ignored), not the OS temp folder, so links survive temp cleanup.
+
+## 5) Virtual instruments and engine boundaries
+- Use virtual instruments for complex functionality beyond simple device get/set operations: coordinated updates, protection, synchronization between instruments, sequencing, and derived controls.
+- Keep device commands and device-level verification in physical drivers. Compose them in virtual instruments through `instrumentRackProxy`.
+- Do not modify engine code unless absolutely necessary. First use the existing instrument/rack APIs; document the concrete limitation or core bug that requires any unavoidable, minimal, generic core change.

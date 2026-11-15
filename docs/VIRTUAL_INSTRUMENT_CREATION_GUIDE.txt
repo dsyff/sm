@@ -10,8 +10,30 @@ Virtual instruments are software-only instruments that:
   - Register channels via `addChannel(...)`
   - Implement `getReadChannelHelper` (required) and optionally `setWriteChannelHelper`
 
-Use virtual instruments for derived channels (e.g. n/E from gate voltages) or
-for composite controls that map a user “set” onto multiple physical channels.
+DESIGN RULE: Use virtual instruments for complex functionality beyond simple
+device get/set operations. This includes derived channels, coordinated sets,
+multi-step protection, synchronization between devices, and settling sequences.
+Physical drivers own their device commands and device-level verification;
+virtual instruments compose those operations through instrumentRackProxy.
+Do not modify engine code unless absolutely necessary. First use the existing
+instrument/rack APIs; document the concrete limitation or core bug before any
+unavoidable generic engine change. New experiment behavior is not by itself a
+reason to change the engine.
+
+For example, a virtual instrument can ground sample-protection pots, apply
+generator settings, request master resynchronization through a physical rack
+channel, wait for settling, and restore the pots only after successful checks.
+The physical drivers implement the individual operations; the virtual
+instrument owns their order and failure behavior. Keep this sequence inside
+the virtual class rather than spreading it across scan loops or the engine.
+
+Implemented examples:
+  - virtualInstrument_SDG2042X_mixed coordinates mixed DDS and native-pure
+    settings, grounding pots, one master resync, and delayed restoration.
+    See docs/SDG2042X_WAVEFORM_GENERATORS.md for channels and migration.
+  - virtualInstrument_array maps a write-only integer index to a configurable
+    array and destination channel. Out-of-range integers do nothing.
+    See docs/ARBITRARY_ARRAY_SWEEPS.md for recipe and client examples.
 
 
 ================================================================================

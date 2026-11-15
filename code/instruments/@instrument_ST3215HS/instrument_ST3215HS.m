@@ -75,6 +75,10 @@ classdef instrument_ST3215HS < instrumentInterface
 
     properties (Access = private)
         ioTimeoutSeconds (1, 1) double = 0.2;
+        baudRate_ (1, 1) double = 1000000;
+        bootWaitSeconds_ (1, 1) double = 0;
+        bridgeId_ (1, 1) string = "";
+        serialNeedsReopen_ (1, 1) logical = true;
         bypassConsistentPositionSet_ (1, 1) logical = false;
     end
 
@@ -108,6 +112,10 @@ classdef instrument_ST3215HS < instrumentInterface
             %   s = instrument_ST3215HS("COM6");
             %   s = instrument_ST3215HS("COM6", servoId_1=1, baudRate=1000000);
             %   s = instrument_ST3215HS("COM6", servoId_1=1, servoId_2=2, baudRate=1000000);
+            % For ESP32 bridges, supply bootWaitSeconds and the six-digit bridgeId.
+            % Each open resets the Waveshare bridge and verifies its boot banner.
+            % softMin_1_deg/softMax_1_deg (and _2_) protect direct position writes.
+            % Transport failures reopen on the next call; rack retries resend the transaction.
             arguments
                 address (1, 1) string {mustBeNonzeroLengthText};
             end
@@ -118,6 +126,13 @@ classdef instrument_ST3215HS < instrumentInterface
             obj@instrumentInterface();
 
             opts = instrument_ST3215HS.parseConstructorArgs_(varargin{:});
+            if opts.softMin_1_deg >= opts.softMax_1_deg || opts.softMin_2_deg >= opts.softMax_2_deg
+                error("ST3215HS:InvalidSoftLimits", "Each soft minimum must be below its soft maximum.");
+            end
+            obj.softMin_1_deg = opts.softMin_1_deg;
+            obj.softMax_1_deg = opts.softMax_1_deg;
+            obj.softMin_2_deg = opts.softMin_2_deg;
+            obj.softMax_2_deg = opts.softMax_2_deg;
 
             % Validate IDs before touching hardware (serialport) so user errors are fast/clear.
             if isfield(opts, "servoId_1")
@@ -135,12 +150,11 @@ classdef instrument_ST3215HS < instrumentInterface
             end
 
             obj.ioTimeoutSeconds = opts.timeoutSeconds;
+            obj.baudRate_ = opts.baudRate;
+            obj.bootWaitSeconds_ = opts.bootWaitSeconds;
+            obj.bridgeId_ = opts.bridgeId;
 
             obj.address = address;
-
-            sp = serialport(address, opts.baudRate, Timeout = obj.ioTimeoutSeconds);
-            sp.FlowControl = "none";
-            obj.communicationHandle = sp;
 
             if ~obj.pingServoId(double(obj.servoId_1), nAttempts = 3)
                 error("ST3215HS:PingFailed", ...
@@ -180,14 +194,20 @@ classdef instrument_ST3215HS < instrumentInterface
 
             TF = false;
             for k = 1:NameValueArgs.nAttempts
-                obj.flush();
-                obj.sendPing_(uint8(servoId));
-                if NameValueArgs.postWritePauseSeconds > 0
-                    pause(NameValueArgs.postWritePauseSeconds);
-                end
-                if obj.readAckAllowErr_(uint8(servoId))
-                    TF = true;
-                    return;
+                try
+                    obj.flush();
+                    obj.sendPing_(uint8(servoId));
+                    if NameValueArgs.postWritePauseSeconds > 0
+                        pause(NameValueArgs.postWritePauseSeconds);
+                    end
+                    if obj.readAckAllowErr_(uint8(servoId))
+                        TF = true;
+                        return;
+                    end
+                catch ME
+                    if ~obj.serialNeedsReopen_ || startsWith(ME.identifier, "ST3215HS:Bridge") || k == NameValueArgs.nAttempts
+                        rethrow(ME);
+                    end
                 end
             end
         end
@@ -208,9 +228,7 @@ classdef instrument_ST3215HS < instrumentInterface
         end
 
         function flush(obj)
-            if ~isempty(obj.communicationHandle)
-                flush(obj.communicationHandle);
-            end
+            obj.serialIO_("flush");
         end
     end
 
@@ -581,13 +599,63 @@ classdef instrument_ST3215HS < instrumentInterface
     end
 
     methods (Access = private)
+        function varargout = serialIO_(obj, operation, varargin)
+            % Reopen once on the next operation; the rack owns transaction retries.
+            if obj.serialNeedsReopen_
+                if ~isempty(obj.communicationHandle) && isvalid(obj.communicationHandle)
+                    delete(obj.communicationHandle);
+                end
+                obj.communicationHandle = [];
+                obj.communicationHandle = serialport(obj.address, obj.baudRate_, Timeout = obj.ioTimeoutSeconds);
+                obj.communicationHandle.FlowControl = "none";
+                if strlength(obj.bridgeId_) > 0
+                    % Waveshare auto-program circuit: DTR high keeps GPIO0 high;
+                    % asserted RTS pulls EN low. Release RTS for normal boot.
+                    setDTR(obj.communicationHandle, false);
+                    setRTS(obj.communicationHandle, true);
+                    pause(0.1);
+                    setRTS(obj.communicationHandle, false);
+                end
+                if obj.bootWaitSeconds_ > 0
+                    pause(obj.bootWaitSeconds_);
+                end
+                if strlength(obj.bridgeId_) > 0
+                    n = obj.communicationHandle.NumBytesAvailable;
+                    banner = "";
+                    if n > 0
+                        banner = string(char(read(obj.communicationHandle, n, "uint8")));
+                    end
+                    ids = regexp(banner, "(?m)^ESP32_servo_bridge ID ([0-9A-Fa-f]{6})\r?$", "tokens");
+                    if isempty(ids) || ~all(cellfun(@(id) strcmpi(id{1}, obj.bridgeId_), ids))
+                        error("ST3215HS:BridgeIdentity", ...
+                            "Expected boot banner for bridge %s on %s. Check the port, board identity, and bootWaitSeconds.", ...
+                            obj.bridgeId_, obj.address);
+                    end
+                end
+                obj.serialNeedsReopen_ = false;
+            end
+            try
+                if operation == "available"
+                    varargout{1} = obj.communicationHandle.NumBytesAvailable;
+                else
+                    [varargout{1:nargout}] = feval(operation, obj.communicationHandle, varargin{:});
+                    if operation == "read" && numel(varargout{1}) ~= varargin{1}
+                        obj.serialNeedsReopen_ = true;
+                    end
+                end
+            catch ME
+                obj.serialNeedsReopen_ = true;
+                rethrow(ME);
+            end
+        end
+
         function sendPing_(obj, id)
             % Mirrors SCS::Ping transmit framing (no MemAddr byte on-wire).
             id = uint8(id);
             len = uint8(2);
             checksum = bitcmp(uint8(mod(uint16(id) + uint16(len) + uint16(obj.INST_PING), 256)));
             pkt = [uint8(255), uint8(255), id, len, obj.INST_PING, checksum];
-            write(obj.communicationHandle, pkt, "uint8");
+            obj.serialIO_("write", pkt, "uint8");
         end
 
         function TF = readAckAllowErr_(obj, expectedId)
@@ -603,7 +671,7 @@ classdef instrument_ST3215HS < instrumentInterface
                 if ~obj.checkHead_(true)
                     return;
                 end
-                hdr = read(obj.communicationHandle, 4, "uint8");
+                hdr = obj.serialIO_("read", 4, "uint8");
                 if numel(hdr) ~= 4
                     error("ST3215HS:AckTimeout", ...
                         "Servo ACK timeout (expected 4 bytes after header) for expectedId=%d.", double(expectedId));
@@ -658,7 +726,7 @@ classdef instrument_ST3215HS < instrumentInterface
             checksumByte = bitcmp(uint8(mod(checksum, 256)));
 
             pkt = [uint8(255), uint8(255), id, msgLen, inst, memAddr, payload(:).', checksumByte];
-            write(obj.communicationHandle, pkt, "uint8");
+            obj.serialIO_("write", pkt, "uint8");
         end
 
         function readAck_(obj, expectedId)
@@ -669,7 +737,7 @@ classdef instrument_ST3215HS < instrumentInterface
             end
 
             obj.checkHead_();
-            hdr = read(obj.communicationHandle, 4, "uint8");
+            hdr = obj.serialIO_("read", 4, "uint8");
             if numel(hdr) ~= 4
                 error("ST3215HS:AckTimeout", ...
                     "Servo ACK timeout (expected 4 bytes after header) for expectedId=%d.", double(expectedId));
@@ -706,7 +774,7 @@ classdef instrument_ST3215HS < instrumentInterface
             expectedDataLen = double(expectedDataLen);
 
             obj.checkHead_();
-            hdr3 = read(obj.communicationHandle, 3, "uint8"); % [ID, LEN, ERR]
+            hdr3 = obj.serialIO_("read", 3, "uint8"); % [ID, LEN, ERR]
             if numel(hdr3) ~= 3
                 error("ST3215HS:ReadTimeout", ...
                     "Servo read timeout (expected 3 header bytes after 0xFF 0xFF) for expectedId=%d.", double(expectedId));
@@ -728,14 +796,14 @@ classdef instrument_ST3215HS < instrumentInterface
                     "Servo response LEN mismatch. Expected %d, got %d.", double(expectedLenField), double(len));
             end
 
-            data = read(obj.communicationHandle, expectedDataLen, "uint8");
+            data = obj.serialIO_("read", expectedDataLen, "uint8");
             if numel(data) ~= expectedDataLen
                 error("ST3215HS:ReadTimeout", ...
                     "Servo response timeout while reading data bytes (expected %d) for expectedId=%d.", ...
                     expectedDataLen, double(expectedId));
             end
 
-            chk = read(obj.communicationHandle, 1, "uint8");
+            chk = obj.serialIO_("read", 1, "uint8");
             if numel(chk) ~= 1
                 error("ST3215HS:ReadTimeout", ...
                     "Servo response timeout while reading checksum for expectedId=%d.", double(expectedId));
@@ -765,13 +833,13 @@ classdef instrument_ST3215HS < instrumentInterface
             maxHeaderScanBytes = 64;
             t0 = tic;
             while toc(t0) < obj.ioTimeoutSeconds
-                if obj.communicationHandle.NumBytesAvailable == 0
+                if obj.serialIO_("available") == 0
                     pause(0.001);
                     continue;
                 end
-                b = read(obj.communicationHandle, 1, "uint8");
+                b = obj.serialIO_("read", 1, "uint8");
                 if isempty(b)
-                    continue;
+                    error("ST3215HS:HeaderTimeout", "Servo response timeout while reading header.");
                 end
                 cur = b(1);
                 if cur == uint8(255) && prev == uint8(255)
@@ -788,6 +856,7 @@ classdef instrument_ST3215HS < instrumentInterface
             if allowMissingResponse
                 return;
             end
+            obj.serialNeedsReopen_ = true;
             error("ST3215HS:HeaderTimeout", ...
                 "Servo response timeout while waiting for header 0xFF 0xFF.");
         end
@@ -972,6 +1041,12 @@ classdef instrument_ST3215HS < instrumentInterface
             opts.servoId_1 = 1;
             opts.baudRate = 1000000;
             opts.timeoutSeconds = 0.2;
+            opts.bootWaitSeconds = 0;
+            opts.bridgeId = "";
+            opts.softMin_1_deg = -Inf;
+            opts.softMax_1_deg = Inf;
+            opts.softMin_2_deg = -Inf;
+            opts.softMax_2_deg = Inf;
 
             if mod(nargin, 2) ~= 0
                 error("ST3215HS:InvalidConstructorArgs", ...
@@ -1007,6 +1082,19 @@ classdef instrument_ST3215HS < instrumentInterface
                                 "timeoutSeconds must be a positive, finite scalar.");
                         end
                         opts.timeoutSeconds = double(value);
+                    case "bootwaitseconds"
+                        validateattributes(value, "numeric", {'scalar', 'finite', 'nonnegative'});
+                        opts.bootWaitSeconds = double(value);
+                    case "bridgeid"
+                        value = upper(string(value));
+                        if ~isscalar(value) || (strlength(value) > 0 && isempty(regexp(value, "^[0-9A-F]{6}$", "once")))
+                            error("ST3215HS:InvalidBridgeId", "bridgeId must be six hexadecimal digits, or empty for a direct adapter.");
+                        end
+                        opts.bridgeId = value;
+                    case {"softmin_1_deg", "softmax_1_deg", "softmin_2_deg", "softmax_2_deg"}
+                        validateattributes(value, "numeric", {'scalar', 'finite', '>=', 0, '<=', 360});
+                        field = replace(name, ["softmin", "softmax"], ["softMin", "softMax"]);
+                        opts.(field) = double(value);
                     otherwise
                         error("ST3215HS:InvalidConstructorArgs", ...
                             "Unknown name/value argument '%s'.", nameRaw);

@@ -58,6 +58,12 @@
 %
 % QUICK REFERENCE
 % ---------------
+% ARCHITECTURE RULE: Use virtual instruments for complex functionality beyond
+% simple device get/set: protection, sequencing, synchronization, and derived
+% controls. Compose physical channels through instrumentRackProxy. Do not modify
+% engine code unless absolutely necessary; use existing instrument/rack APIs first.
+% See docs/VIRTUAL_INSTRUMENT_CREATION_GUIDE.txt.
+%
 % 0) Add sm-dev or sm-main code folder to the MATLAB path
 % 1) Run sminit (shared setup: globals, cleanup, UI state)
 % 2) Create instrument object (handle)
