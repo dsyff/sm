@@ -1,9 +1,10 @@
 classdef instrument_K6220 < instrumentInterface
-    % Keithley 6220 DC source. Setup enables the output at zero current.
+    % Keithley 6220 DC source. Connecting preserves the setpoint and output state.
     % I_source (A) reads the programmed level and checks output and compliance.
 
     properties (SetAccess = immutable)
         currentRange_A (1, 1) double
+        compliance_V (1, 1) double
     end
 
     methods
@@ -25,30 +26,78 @@ classdef instrument_K6220 < instrumentInterface
             end
 
             obj.currentRange_A = options.currentRange_A;
+            obj.compliance_V = options.compliance_V;
+            obj.configureDC(obj.readDCSettings());
             % Programming resolution, e.g. 10 pA on the 200 nA range.
             resolution_A = 10^(floor(log10(obj.currentRange_A)) - 4);
             obj.addChannel("I_source", setTolerances = resolution_A);
+        end
 
-            writeline(h, ":SOUR:SWE:ABOR;:SOUR:CLE");
-            writeline(h, sprintf(":SOUR:CURR:RANG:AUTO OFF;:SOUR:CURR:RANG %.12g;:SOUR:CURR:COMP %.12g", ...
-                obj.currentRange_A, options.compliance_V));
-            reply = strip(writeread(h, ":SYST:ERR?"));
-            if str2double(extractBefore(reply, ",")) ~= 0
-                error("instrument_K6220:Setup", "6220 setup failed at %s. %s", address, reply);
+        function reset(obj)
+            % Explicit reset zeros the current and turns the output off.
+            writeline(obj.communicationHandle, "*RST");
+            state = obj.readDCSettings();
+            if state.current ~= 0 || state.output
+                error("instrument_K6220:Reset", "6220 reset read back %.9g A and output %d. Expected 0 A and output off.", state.current, state.output);
             end
-            reply = strip(writeread(h, ":SOUR:CURR?;:SOUR:CURR:COMP?"));
-            settings = str2double(split(reply, ";"));
-            if numel(settings) ~= 2 || contains(reply, ",") || ~isreal(settings) || ...
-                    settings(1) ~= 0 || ~(abs(settings(2) - options.compliance_V) <= 0.005 + eps(options.compliance_V))
-                error("instrument_K6220:Setup", "Expected 0 A and %.9g V compliance before enabling output. Received %s.", ...
-                    options.compliance_V, reply);
-            end
-            writeline(h, ":OUTP ON");
-            obj.getChannel("I_source"); % Also verifies that the output interlock permits operation.
+            obj.configureDC(state);
         end
 
         function flush(obj)
             flush(obj.communicationHandle);
+        end
+    end
+
+    methods (Access = private)
+        function configureDC(obj, before)
+            h = obj.communicationHandle;
+            changeRange = before.range ~= obj.currentRange_A;
+            % The 6220 can briefly go to zero while switching ranges.
+            if changeRange && before.current ~= 0
+                error("instrument_K6220:BiasedRangeChange", ...
+                    "6220 has %.9g A programmed on its %.9g A range. Match currentRange_A to that range or set the current to zero before changing range.", ...
+                    before.current, before.range);
+            end
+            complianceTolerance = 0.005 + eps(obj.compliance_V); % Half a 10 mV step.
+            changeCompliance = abs(before.compliance - obj.compliance_V) > complianceTolerance;
+            if ~changeRange && ~before.autoRange && ~changeCompliance
+                return
+            end
+            if changeRange
+                writeline(h, sprintf(":SOUR:CURR:RANG %.12g", obj.currentRange_A));
+            elseif before.autoRange
+                writeline(h, ":SOUR:CURR:RANG:AUTO OFF");
+            end
+            if changeCompliance
+                writeline(h, sprintf(":SOUR:CURR:COMP %.12g", obj.compliance_V));
+            end
+            reply = strip(writeread(h, ":SYST:ERR?"));
+            if str2double(extractBefore(reply, ",")) ~= 0
+                error("instrument_K6220:Setup", "6220 setup failed at %s. %s", obj.address, reply);
+            end
+            after = obj.readDCSettings();
+            if after.current ~= before.current || after.output ~= before.output || ...
+                    after.range ~= obj.currentRange_A || after.autoRange || abs(after.compliance - obj.compliance_V) > complianceTolerance
+                error("instrument_K6220:Setup", ...
+                    "6220 setup readback at %s: %.9g A, output %d, range %.9g A, autorange %d, compliance %.9g V.", ...
+                    obj.address, after.current, after.output, after.range, after.autoRange, after.compliance);
+            end
+        end
+
+        function state = readDCSettings(obj)
+            reply = strip(writeread(obj.communicationHandle, ...
+                ":SOUR:CURR?;:OUTP?;:SOUR:CURR:RANG?;:SOUR:CURR:RANG:AUTO?;:SOUR:CURR:COMP?;:STAT:OPER:COND?"));
+            fields = str2double(split(reply, ";"));
+            if numel(fields) ~= 6 || contains(reply, ",") || ~isreal(fields) || any(~isfinite(fields)) || ...
+                    ~all(ismember(fields([2 4]), [0 1])) || fields(3) <= 0 || fields(5) <= 0 || ...
+                    fields(6) ~= fix(fields(6)) || fields(6) < 0 || fields(6) > 65535
+                error("instrument_K6220:InvalidResponse", "Invalid 6220 DC settings reply: %s", reply);
+            end
+            if bitand(uint16(fields(6)), 8 + 32 + 64) % Sweeping, waiting for trigger, or waiting for arm.
+                error("instrument_K6220:SourceBusy", "6220 is running or waiting for a trigger or arm event. Finish the sequence before DC setup.");
+            end
+            state = struct("current", fields(1), "output", fields(2), "range", fields(3), ...
+                "autoRange", fields(4), "compliance", fields(5));
         end
     end
 
@@ -76,6 +125,13 @@ classdef instrument_K6220 < instrumentInterface
         function setWriteChannelHelper(obj, ~, value)
             if ~isreal(value) || ~isfinite(value) || abs(value) > obj.currentRange_A
                 error("instrument_K6220:CurrentRange", "Current must be within +/-%.9g A.", obj.currentRange_A);
+            end
+            reply = strip(writeread(obj.communicationHandle, ":OUTP?"));
+            output = str2double(reply);
+            if contains(reply, ",") || ~ismember(output, [0 1])
+                error("instrument_K6220:InvalidResponse", "Invalid 6220 output state: %s", reply);
+            elseif output == 0
+                error("instrument_K6220:OutputOff", "6220 output is off. Enable the output before setting I_source.");
             end
             writeline(obj.communicationHandle, sprintf(":SOUR:CURR %.12g", value));
         end

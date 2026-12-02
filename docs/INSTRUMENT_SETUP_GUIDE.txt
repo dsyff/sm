@@ -207,8 +207,12 @@
 % Enable K6220_Use and K2182A_Use in a copy of demos/demo.m. Use a separate
 % GPIB address for each meter and native SCPI on the 6220. Connect 6220 HI/LO
 % to the current contacts and 2182A channel 1 HI/LO to the inner voltage contacts.
-% The 6220 starts at 0 A, with its output on. I_dc sets or reads its programmed
-% current in amperes. A read checks output enable and voltage compliance.
+% Setup preserves the 6220 programmed current and output state. If its current
+% is nonzero, the recipe range must match the active range. At zero current,
+% setup may change ranges. The recipe also sets the requested voltage compliance.
+% If the output is off, check the displayed setpoint, then press LOCAL and
+% OUTPUT on the front panel before using I_dc. I_dc reads the programmed current in amperes
+% and reports an error when the output is off or in voltage compliance.
 % V_dc triggers one signed DC voltage reading in volts on 2182A channel 1.
 % The demo uses a 200 nA source range, +/-100 nA rack limits, 0.5 V compliance,
 % and a 100 mV voltage range at 5 PLC. At 100 nA, two 1 MOhm current contacts
@@ -217,6 +221,9 @@
 %   iv = smget(["I_dc", "V_dc"]);
 %   smset("I_dc", 0)
 % Record both channels when sweeping a gate so each point checks the source.
+% For an intentional 6220 reset, run smeval("handle_K6220.reset()"). This zeros
+% the current, turns the output off and reapplies the recipe range and compliance.
+% To reset the voltmeter and reapply its DC settings, run smeval("handle_K2182A.reset()").
 % Keithley 6220/6221 Reference Manual, sections 3 and 11:
 % https://download.tek.com/manual/622x-901-01%28B-Jun2005%29%28Ref%29.pdf
 % Keithley 2182A User's Manual, sections 4 and 13:

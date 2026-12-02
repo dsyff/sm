@@ -1,6 +1,11 @@
 classdef instrument_K2182A < instrumentInterface
     % Keithley 2182A, channel 1. Each V_measure read triggers one DC voltage reading (V).
 
+    properties (SetAccess = immutable)
+        voltageRange_V (1, 1) double
+        nplc (1, 1) double
+    end
+
     methods
         function obj = instrument_K2182A(address, options)
             arguments
@@ -19,21 +24,35 @@ classdef instrument_K2182A < instrumentInterface
                 error("instrument_K2182A:WrongModel", "Expected a Keithley 2182A at %s. Received %s.", address, id);
             end
 
-            % Reset removes stored relative, ratio and delta settings before selecting DCV1.
-            writeline(h, "*RST");
-            writeline(h, ":INIT:CONT OFF;:ABOR;:SENS:FUNC 'VOLT:DC';:SENS:CHAN 1");
-            writeline(h, sprintf(":SENS:VOLT:CHAN1:RANG %.12g;:SENS:VOLT:NPLC %.12g;:SENS:VOLT:CHAN1:DFIL OFF", ...
-                options.voltageRange_V, options.nplc));
-            writeline(h, ":TRIG:SOUR IMM;:TRIG:COUN 1;:SAMP:COUN 1;:FORM:DATA ASC;:FORM:ELEM READ");
-            reply = strip(writeread(h, ":SYST:ERR?"));
-            if str2double(extractBefore(reply, ",")) ~= 0
-                error("instrument_K2182A:Setup", "2182A setup failed at %s. %s", address, reply);
-            end
+            obj.voltageRange_V = options.voltageRange_V;
+            obj.nplc = options.nplc;
+            obj.configureDC();
             obj.addChannel("V_measure");
+        end
+
+        function reset(obj)
+            writeline(obj.communicationHandle, "*RST");
+            obj.configureDC();
         end
 
         function flush(obj)
             flush(obj.communicationHandle);
+        end
+    end
+
+    methods (Access = private)
+        function configureDC(obj)
+            h = obj.communicationHandle;
+            writeline(h, ":INIT:CONT OFF;:ABOR");
+            writeline(h, ":SENS:VOLT:DELT OFF;:SENS:VOLT:RAT OFF;:SENS:HOLD:STAT OFF;:CALC:STAT OFF");
+            writeline(h, ":SENS:FUNC 'VOLT:DC';:SENS:CHAN 1;:SENS:VOLT:CHAN1:REF:STAT OFF");
+            writeline(h, sprintf(":SENS:VOLT:CHAN1:RANG %.12g;:SENS:VOLT:NPLC %.12g;:SENS:VOLT:CHAN1:DFIL OFF", ...
+                obj.voltageRange_V, obj.nplc));
+            writeline(h, ":TRIG:SOUR IMM;:TRIG:DEL 0;:TRIG:COUN 1;:SAMP:COUN 1;:FORM:DATA ASC;:FORM:ELEM READ");
+            reply = strip(writeread(h, ":SYST:ERR?"));
+            if str2double(extractBefore(reply, ",")) ~= 0
+                error("instrument_K2182A:Setup", "2182A setup failed at %s. %s", obj.address, reply);
+            end
         end
     end
 
