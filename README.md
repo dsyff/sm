@@ -3,6 +3,7 @@
 **Architecture rule: complex functionality beyond simple device get/set belongs in virtual instruments. Do not modify engine code unless absolutely necessary.** Keep device commands in physical drivers; implement sequencing, protection, synchronization between instruments, and derived controls in virtual instruments using the existing rack APIs. See [virtual instrument authoring](docs/VIRTUAL_INSTRUMENT_CREATION_GUIDE.txt).
 
 ## 🚀 QUICK START:
+- SM setup, measurement workers, and Slack notifications run without Java. To open the scan and queue GUIs with `-nojvm`, use MATLAB R2025a or newer.
 - Clone or download the latest `sm-dev` or `sm-main` repository to your desktop
 - Copy the newest recipe demo (`demos/demo.m` or `demos/demo_nE.m`) and adapt it to your experiment
 - `demos/demo_nE.m` is hardware-free (toy + virtual instruments) and is safe to play with on any machine
@@ -11,6 +12,7 @@
 - For rack-script migration to recipe, see `docs/INSTRUMENT_SETUP_GUIDE.txt` ("RACK SCRIPT -> RECIPE SCRIPT MIGRATION")
 - Use `smgui_small` to edit and run one scan; use `sm` for the scans library and turbo queue
 - Use `smget("channel")` and `smset("channel", value)` for quick channel access
+- Run `smcheckdependencies` after `sminit` for the toolbox, support-package and runtime report. Setup automatically checks core requirements and the instruments selected in a recipe; see `docs/INSTRUMENT_DEPENDENCIES.md`.
 - Use `smget("instrument", "property")` and `smset("instrument", "property", value)` for screened public-property access on the engine rack
 - For the Montana strain setup, run `smstrainwarmup()` after stopping scans: it zeros the strain controls, starts warmup, waits up to 6 hours for `Ready`, then starts pump down with 3 nitrogen purges and no bakeout. It returns when pump down starts.
 - Use `smplot('filename.mat')` to recreate plots
@@ -47,7 +49,7 @@
 
 Create `secrets.env` in the repository root, next to `README.md`. The file is already git-ignored; never commit Slack tokens or copy them into a demo/recipe.
 
-For the normal private-DM workflow, the only required secret is the Slack API token:
+Private DMs use MATLAB's web client to look up email addresses. The only required secret is the Slack API token:
 
 ```dotenv
 slack_notification_api_token=xoxb-your-bot-token
@@ -72,6 +74,7 @@ recipe.slack_notification_account_email = ["you@example.com", "colleague@example
 ## 📘 CANONICAL GUIDES
 - `docs/BREAKOUT_BOX.md` (4×8 relay-matrix firmware, USB driver and eight-contact anisotropy scan)
 - `docs/INSTRUMENT_SETUP_GUIDE.txt` (setup workflow, rack usage)
+- `docs/INSTRUMENT_DEPENDENCIES.md` (MATLAB requirements, hardware support packages and vendor runtimes)
 - `docs/INSTRUMENT_CREATION_GUIDE.txt` (instrument authoring best practices)
 - `docs/SDG2042X_WAVEFORM_GENERATORS.md` (72-tone DDS, native pure sine, protected master resync, CSV loading, and unchanged TrueARB)
 - `docs/ARBITRARY_ARRAY_SWEEPS.md` (write-only index mapped to configurable arbitrary values and destination channel)
@@ -90,4 +93,4 @@ recipe.slack_notification_account_email = ["you@example.com", "colleague@example
 
 ---
 
-📅 **Last Updated**: 20260812
+📅 **Last Updated**: 20261202

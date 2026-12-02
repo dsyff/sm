@@ -65,6 +65,13 @@ if ~(isa(source, "instrumentRack") || isa(source, "instrumentRackRecipe"))
     error("smready:InvalidInput", "smready expects instrumentRack or instrumentRackRecipe.");
 end
 
+if isa(source, "instrumentRackRecipe")
+    instrumentClasses = [string({source.instrumentSteps.className}), string({source.virtualInstrumentSteps.className})];
+    smcheckdependencies(instrumentClasses, throwOnMissing=true, verbose=false);
+else
+    smcheckdependencies("core", throwOnMissing=true, verbose=false);
+end
+
 if isa(source, "instrumentRack")
     engine = measurementEngine.fromRack(source, ...
         verboseClient = options.verboseClient, ...

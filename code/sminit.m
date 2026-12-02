@@ -70,10 +70,8 @@ for i = 1:numel(codeEntries)
     end
 end
 
-% Check MATLAB version (R2024a or newer required)
-if isMATLABReleaseOlderThan("R2024a")
-    error("sminit: MATLAB version is too old. SM1.5 requires MATLAB R2024a or newer. Current version: " + version("-release"));
-end
+% Check MATLAB/engine prerequisites. smready checks the selected instruments separately.
+smcheckdependencies("core", throwOnMissing=true, verbose=false);
 
 % Clean up existing engine to release resources
 if exist("engine", "var") && ~isempty(engine) && isa(engine, "measurementEngine")
@@ -85,7 +83,9 @@ if exist("engine", "var") && ~isempty(engine) && isa(engine, "measurementEngine"
     clear engine;
 end
 
-delete(visadevfind);
+if ~isempty(which("visadevfind")) && license('test', 'Instr_Control_Toolbox')
+    delete(visadevfind);
+end
 delete(serialportfind);
 clearvars codeDir codeEntries folderPath i name st repoRootDir secretsPath D;
 %clear all;

@@ -84,6 +84,15 @@
 %
 % STEP 1: Run shared initialization
 %   sminit;
+% Setup and worker communication run without Java. To use the scan and queue
+% GUIs with -nojvm, use MATLAB R2025a or newer.
+% This checks MATLAB R2024a+ and Parallel Computing Toolbox. For a full software
+% report (without connecting instruments):
+%   report = smcheckdependencies();
+%   report(report.Status ~= "OK", :)
+% smready(recipe) checks only the selected instrument classes before creating
+% the engine; unused hardware dependencies do not block the recipe.
+% See docs/INSTRUMENT_DEPENDENCIES.md for package names and manual driver checks.
 %
 % STEP 2: Create instrument object
 % Syntax: handle = instrument_ClassName(address)

@@ -124,14 +124,12 @@ function resolvedUserId = smnotifySlackScanComplete(scanName, imagePath, dataFil
     if strlength(accountEmail) > 0
         userId = cachedUserId;
         if strlength(userId) == 0
-            encodedEmail = char(java.net.URLEncoder.encode(char(accountEmail), "UTF-8"));
-            lookupUrl = "https://slack.com/api/users.lookupByEmail?email=" + string(encodedEmail);
             optsGet = weboptions( ...
                 RequestMethod = "get", ...
                 HeaderFields = headerFields, ...
                 Timeout = 30);
             try
-                lookupResp = webread(lookupUrl, optsGet);
+                lookupResp = webread("https://slack.com/api/users.lookupByEmail", "email", accountEmail, optsGet);
             catch ME
                 slackWarning("Slack image notification skipped: users.lookupByEmail failed (%s).", ME.message);
                 return;

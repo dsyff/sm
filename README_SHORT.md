@@ -1,6 +1,6 @@
 # README_SHORT
 
-MATLAB R2024a+.
+MATLAB R2024a+. Setup, measurement workers, and Slack notifications run without Java. For the GUIs with `-nojvm`, use R2025a or newer.
 
 **Architecture rule: use virtual instruments for complex functionality beyond simple device get/set operations. Do not modify engine code unless absolutely necessary; first compose the existing instrument and rack APIs.**
 
@@ -15,6 +15,10 @@ Quick start:
 - channels and instrument settings as needed
 - use `instrument_K2450` for Keithley 2450 instruments; do not run a 2450 in 2400 emulation mode
 3. Run.
+
+Setup checks MATLAB/engine requirements in `sminit` and selected instrument
+dependencies in `smready(recipe)`. Run `smcheckdependencies` after `sminit` for
+the toolbox, support-package and runtime report, including installation guidance.
 
 Key concepts:
 - Arbitrary setpoint lists: use the write-only `index` of `virtualInstrument_array`; scan 1..N with N points. See [array sweeps](docs/ARBITRARY_ARRAY_SWEEPS.md).
