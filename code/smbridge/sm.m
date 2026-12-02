@@ -177,7 +177,7 @@ h.content_panels = [h.save_panel; h.ppt_panel; h.notify_panel; h.schedule_panel;
 h.controls = findall(h.figure1, "Type", "uicontrol");
 
 guidata(h.figure1, h);
-if isprop(h.figure1, "ThemeChangedFcn")
+if ~isMATLABReleaseOlderThan("R2025a")
     set(h.figure1, "ThemeChangedFcn", @applyTheme);
 end
 applyTheme(h.figure1, []);
@@ -194,7 +194,8 @@ h = guidata(fig);
 if ~isstruct(h) || ~isfield(h, "run_pbh")
     return;
 end
-isDark = isprop(fig, "Theme") && strcmp(fig.Theme.BaseColorStyle, "dark");
+% Earlier releases can expose a graphics placeholder in the Theme property.
+isDark = ~isMATLABReleaseOlderThan("R2025a") && strcmp(fig.Theme.BaseColorStyle, "dark");
 if isDark
     palette = struct( ...
         "start", [0.22 0.50 0.28], "stopQueue", [0.55 0.38 0.10], ...
