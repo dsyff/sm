@@ -59,6 +59,9 @@ K2400_A_GPIB = 23; %vbg
 K2400_B_GPIB = 24; %vtg
 K2400_C_GPIB = 25; %vtg
 
+K6220_GPIB = 13;  % example bus address (factory 12)
+K2182A_GPIB = 14; % example bus address (factory 7)
+
 HP34401A_A_GPIB = 20; %dmm A
 HP34401A_B_GPIB = 21; %dmm B
 
@@ -176,6 +179,9 @@ K2400_B_Use = 0;
 K2400_B_keyword = "tg";
 K2400_C_Use = 0;
 K2400_C_keyword = "tg";
+
+K6220_Use = 0;
+K2182A_Use = 0;
 
 HP34401A_A_Use = 0;
 HP34401A_B_Use = 0;
@@ -942,6 +948,18 @@ if K2400_C_Use
     recipe.addChannel("K2400_C", "V_source", "V_" + K2400_C_keyword + "_raw", 1, 0.5, -10, 10); % virtual gate exposes protected V_bg/V_tg
     recipe.addChannel("K2400_C", "I_measure", "I_" + K2400_C_keyword + "_raw");
     recipe.addChannel("K2400_C", "VI", "VI_" + K2400_C_keyword + "_raw");
+end
+
+if K6220_Use
+    recipe.addInstrument("handle_K6220", "instrument_K6220", "K6220", gpibAddress(K6220_GPIB, adaptorIndex), ...
+        currentRange_A = 200e-9, compliance_V = 0.5);
+    recipe.addChannel("K6220", "I_source", "I_dc", [], [], -100e-9, 100e-9);
+end
+
+if K2182A_Use
+    recipe.addInstrument("handle_K2182A", "instrument_K2182A", "K2182A", gpibAddress(K2182A_GPIB, adaptorIndex), ...
+        voltageRange_V = 0.1, nplc = 5);
+    recipe.addChannel("K2182A", "V_measure", "V_dc");
 end
 
 if HP34401A_A_Use

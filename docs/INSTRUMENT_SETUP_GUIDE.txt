@@ -193,6 +193,26 @@
 %    In the instrument class, set `obj.numWorkersRequired = N` and use
 %    `instrumentWorker(...)` for the actual worker startup/handshake.
 %
+% KEITHLEY 6220 AND 2182A FOUR-PROBE DC MEASUREMENT
+% --------------------------------------------------
+% Enable K6220_Use and K2182A_Use in a copy of demos/demo.m. Use a separate
+% GPIB address for each meter and native SCPI on the 6220. Connect 6220 HI/LO
+% to the current contacts and 2182A channel 1 HI/LO to the inner voltage contacts.
+% The 6220 starts at 0 A, with its output on. I_dc sets or reads its programmed
+% current in amperes. A read checks output enable and voltage compliance.
+% V_dc triggers one signed DC voltage reading in volts on 2182A channel 1.
+% The demo uses a 200 nA source range, +/-100 nA rack limits, 0.5 V compliance,
+% and a 100 mV voltage range at 5 PLC. At 100 nA, two 1 MOhm current contacts
+% plus 500 kOhm in the sample drop 0.25 V, of which 50 mV is across the sample.
+%   smset("I_dc", 10e-9)
+%   iv = smget(["I_dc", "V_dc"]);
+%   smset("I_dc", 0)
+% Record both channels when sweeping a gate so each point checks the source.
+% Keithley 6220/6221 Reference Manual, sections 3 and 11:
+% https://download.tek.com/manual/622x-901-01%28B-Jun2005%29%28Ref%29.pdf
+% Keithley 2182A User's Manual, sections 4 and 13:
+% https://download.tek.com/manual/2182A-900-01C_July_2022_User.pdf
+%
 % K33512B PAIRED OUTPUTS
 % ----------------------------
 % Enable K33512B_Use in your copied demos/demo.m and set its GPIB
