@@ -7,6 +7,25 @@
 %
 % Keep the relevant demo(s) up to date when you add/change instruments/channels.
 %
+% MAIN SCRIPT CONVENTIONS
+% -----------------------
+% Start from demos/demo.m. Copy the header before "%% instrument addresses"
+% and the footer from "%% wrap up setup" to the end of the file verbatim.
+% Define the variables the footer uses, including flags for optional hardware.
+%
+% In "%% instrument usage flags", give each physical instrument its own
+% <name>_Use flag. Keep the addresses, flags and setup blocks in the same
+% order. Put each instrument's addInstrument, addStatement and addChannel
+% calls inside its "if <name>_Use" block. Set it to 1 to include the instrument or
+% 0 to skip its connection and channels when setup runs. Leave new hardware
+% disabled in the shared demo and enable the devices needed in a personal setup.
+% For example, K6220_Use controls I_dc and K2182A_Use independently controls V_dc.
+%
+% For 2450 gates, copy the standard physical and virtualInstrument_gate blocks
+% from the demo. Enable a virtual gate together with the physical instrument
+% that provides its raw channels. Keep personal setups in the git-ignored
+% "personal setup scripts/" folder and shared instrument examples in demos/.
+%
 % ELECTRONIC BREAKOUT BOX (4 measurement rows x 8 device contacts)
 % --------------------------------------------------------------
 % Firmware and board README live in code/instruments/@instrument_breakoutBox4x8/.
@@ -112,8 +131,8 @@
 % Notes:
 % - This can be done before or after rack.addInstrument(...) (demo.m does both).
 % - Prefer instrument class methods when available; use direct commands for gaps.
-% - Safety default: keep `reset()` calls commented out unless you have
-%   explicitly ramped outputs to a known-safe state.
+% - Reserve reset() and *RST for an explicit operator action after bringing
+%   the outputs to a safe state. Rerunning setup must preserve a programmed bias.
 % - Framework write pacing is controlled by `handle.writeCommandInterval`
 %   (default `seconds(0)`). No automatic GPIB delay is applied by default;
 %   set this manually per instrument only when needed.

@@ -10,7 +10,7 @@
 - Prefer `Name = value` format over `"Name", value` pairs.
 - For instrument SDK/API dependencies, prefer copying the required files into the instrument class folder whenever practical instead of relying on external machine-specific paths.
 - Remember to set `_Use` flags to 0 in the main demo `demo.m` before staging new changes.
-- In demo scripts, keep instrument sections in the same order across address declarations, `_Use` flags, and `if ..._Use` instrument blocks (`addInstrument` / `addChannel`).
+- In demos and personal main scripts, keep instrument addresses, individual `_Use` flags and guarded setup blocks in the same order. See the [main script conventions](INSTRUMENT_SETUP_GUIDE.txt).
 - Remember to set email address to "" in all demo files before staging changes for security.
 - Prefer datetime/duration classes over `now`/datenum/tic/toc.
 - In `code/sm2` and `code/instruments`, always use `experimentContext.print(...)` for terminal/status output instead of base MATLAB `fprintf(...)`/`disp(...)` (except inside `experimentContext` internals). This keeps logs worker-safe via the engine DataQueue. Utility/demo scripts may use local `fprintf(...)`/`disp(...)` when worker routing is not required.
