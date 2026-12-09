@@ -6,7 +6,9 @@ arguments
     options.address_K2450_B (1, 1) string;
     options.address_Montana2 (1, 1) string;
     options.address_OptiCool (1, 1) string;
-    options.cryostat (1, 1) string {mustBeMember(options.cryostat, ["Montana2", "OptiCool"])};
+    options.address_FourNine (1, 1) string;
+    options.port_FourNine (1, 1) double;
+    options.cryostat (1, 1) string {mustBeMember(options.cryostat, ["Montana2", "OptiCool", "FourNine"])};
     options.strainCellNumber (1, 1) uint8 {mustBeMember(options.strainCellNumber, [1, 2, 3])};
     options.outerCurrentLimit (1, 1) double {mustBePositive} = 1.6e-7;
     options.innerCurrentLimit (1, 1) double {mustBePositive} = 1e-7;
@@ -97,16 +99,16 @@ rack_strain.addChannel("E4980AL", "Q", "Q");
 rack_strain.addChannel("E4980AL", "CpQ", "CpQ");
 
 %%
-if options.cryostat == "Montana2"
-    handle_cryostat = instrument_Montana2(options.address_Montana2);
-    rack_strain.addInstrument(handle_cryostat, "Montana2");
-    rack_strain.addChannel("Montana2", "T", "T");
-elseif options.cryostat == "OptiCool"
-    handle_cryostat = instrument_OptiCool(options.address_OptiCool);
-    rack_strain.addInstrument(handle_cryostat, "OptiCool");
-    rack_strain.addChannel("OptiCool", "T", "T");
-    %rack_strain.addChannel("OptiCool", "B", "B");
+switch options.cryostat
+    case "Montana2"
+        handle_cryostat = instrument_Montana2(options.address_Montana2);
+    case "OptiCool"
+        handle_cryostat = instrument_OptiCool(options.address_OptiCool);
+    case "FourNine"
+        handle_cryostat = instrument_fournine(options.address_FourNine, options.port_FourNine);
 end
+rack_strain.addInstrument(handle_cryostat, options.cryostat);
+rack_strain.addChannel(options.cryostat, "T", "T");
 
 %%
 handle_K2450_A = instrument_K2450(options.address_K2450_A);

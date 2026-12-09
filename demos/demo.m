@@ -114,7 +114,8 @@ counter_Use = 0;
 clock_Use = 0;
 
 strainController_Use = 0;
-strain_cryostat = "Montana2"; %OptiCool, Montana2
+strain_cryostat = "Montana2"; % Montana2, OptiCool, FourNine
+strain_cellNumbers = struct("Montana2", 3, "OptiCool", 1, "FourNine", 3); % Cell 3 is Razorbill CS130 #0509.
 %strain_outerCurrentLimit = 1.6e-7; % A, K2450_A :SOURce:VOLTage:ILIMit
 strain_outerCurrentLimit = 3.2e-7; % A, K2450_A :SOURce:VOLTage:ILIMit
 %strain_innerCurrentLimit = 1e-7; % A, K2450_B :SOURce:VOLTage:ILIMit
@@ -288,12 +289,9 @@ if clock_Use
 end
 
 if strainController_Use
-    if strain_cryostat == "OptiCool"
-        strainCellNumber_default = 1;
-    elseif strain_cryostat == "Montana2"
-        strainCellNumber_default = 3; % Razorbill CS130 #0509
-    else
-        error("demo:InvalidStrainCryostat", "strain_cryostat must be either 'OptiCool' or 'Montana2'");
+    if ~isfield(strain_cellNumbers, strain_cryostat)
+        error("demo:InvalidStrainCryostat", "Unknown strain_cryostat '%s'. Choose one of %s.", ...
+            strain_cryostat, strjoin(string(fieldnames(strain_cellNumbers)), ", "));
     end
 
     recipe.addInstrument("handle_strainController", "instrument_strainController", "strain", "strainController_1", ...
@@ -302,8 +300,10 @@ if strainController_Use
         address_K2450_B = gpibAddress(K2450_B_GPIB, adaptorIndex_strain), ...
         address_Montana2 = Montana2_IP, ...
         address_OptiCool = OptiCool_IP, ...
+        address_FourNine = FourNine_Host, ...
+        port_FourNine = FourNine_Port, ...
         cryostat = strain_cryostat, ...
-        strainCellNumber = strainCellNumber_default, ...
+        strainCellNumber = strain_cellNumbers.(strain_cryostat), ...
         outerCurrentLimit = strain_outerCurrentLimit, ...
         innerCurrentLimit = strain_innerCurrentLimit, ...
         useConservativeVoltageBounds = strain_useConservativeVoltageBounds, ...
@@ -351,7 +351,7 @@ if OptiCool_Use
     recipe.addChannel("OptiCool", "B", "B");
 end
 
-if FourNine_Use
+if FourNine_Use && ~strainController_Use
     recipe.addInstrument("handle_FourNine", "instrument_fournine", "FourNine", FourNine_Host, FourNine_Port);
     recipe.addStatement("FourNine", "handle_FourNine.requireSetCheck = true;");
     recipe.addChannel("FourNine", "T", "T");

@@ -323,10 +323,15 @@
 %
 % STRAIN CELL CALIBRATION
 % -----------------------
-% instrument_strainController accepts strainCellNumber = 1, 2, or 3.
+% Set strain_cryostat and strain_cellNumbers together in the main setup script.
+% The defaults are Montana2 = 3, OptiCool = 1 and FourNine = 3. Edit the
+% entry for the cryostat when a cell moves. The recipe passes the selected
+% strainCellNumber (1, 2 or 3) to instrument_strainController.
+% For strain_cryostat = "FourNine", set FourNine_Host and FourNine_Port.
+% FourNine open/short compensation was measured on the E4980AL at 100 kHz
+% with a 1 V AC source setting and 0 V DC bias. Open was 27.94781 Mohm at
+% +104.1547 deg and short was 12.76891 ohm at +9.8541 deg.
 % Cell 3 is Razorbill CS130 #0509: alpha = 59.362 um pF, Cp = 0.01782 pF.
-% demos/demo.m defaults to cell 1 for OptiCool and cell 3 for Montana2.
-% Set strainCellNumber_default to match the installed cell if it changes.
 % The worker uses alpha/(C-Cp) and subtracts the measured tare for del_d.
 % The manufacturer's fixed d_0 = 62.257 um cancels in that difference;
 % it is distinct from the controller's measured tare parameter d_0.

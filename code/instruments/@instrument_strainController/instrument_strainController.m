@@ -20,7 +20,9 @@ classdef instrument_strainController < instrumentInterface
                 options.address_K2450_B (1, 1) string = gpibAddress(18)
                 options.address_Montana2 (1, 1) string = "136.167.55.165"
                 options.address_OptiCool (1, 1) string = "127.0.0.1"
-                options.cryostat (1, 1) string {mustBeMember(options.cryostat, ["Montana2", "OptiCool"])}
+                options.address_FourNine (1, 1) string = "127.0.0.1"
+                options.port_FourNine (1, 1) double {mustBeInteger, mustBePositive} = 5050
+                options.cryostat (1, 1) string {mustBeMember(options.cryostat, ["Montana2", "OptiCool", "FourNine"])}
                 options.strainCellNumber (1, 1) uint8 {mustBeMember(options.strainCellNumber, [1, 2, 3])}
                 options.outerCurrentLimit (1, 1) double {mustBePositive} = 1.6e-7
                 options.innerCurrentLimit (1, 1) double {mustBePositive} = 1e-7
@@ -29,6 +31,36 @@ classdef instrument_strainController < instrumentInterface
 
             obj@instrumentInterface();
             obj.numWorkersRequired = 1;
+
+            if ~isfield(options, "strainCellNumber")
+                error("instrument_strainController:MissingStrainCellNumber", ...
+                    "Set strainCellNumber to the installed cell number in the setup script.");
+            end
+
+            switch options.cryostat
+                case "OptiCool"
+                    % 20250904, internal calibration on. Previous short 5.68 ohm at 22.2 deg, open 28.9 Mohm at 106.7 deg.
+                    Z_short_r = 5.56;
+                    Z_short_theta = deg2rad(20.5);
+                    Z_open_r = 27.9E6;
+                    Z_open_theta = deg2rad(104.2);
+                case "Montana2"
+                    % 20250904, new LCR meter. 20250409 short 1.783 ohm at 29.85 deg, open 27.9 Mohm at 104.17 deg.
+                    Z_short_r = 2.402;
+                    Z_short_theta = deg2rad(41.89);
+                    Z_open_r = 20E9;
+                    Z_open_theta = deg2rad(65);
+                case "FourNine"
+                    % Keysight E4980AL, 100 kHz, 1 V AC source setting, 0 V DC bias.
+                    Z_short_r = 12.76891;
+                    Z_short_theta = deg2rad(9.8541);
+                    Z_open_r = 27.94781E6;
+                    Z_open_theta = deg2rad(104.1547);
+            end
+            if ~all(isfinite([Z_short_r, Z_short_theta, Z_open_r, Z_open_theta]))
+                error("instrument_strainController:MissingOpenShortCalibration", ...
+                    "Fill in the measured 100 kHz open/short values for %s in instrument_strainController.m before starting.", options.cryostat);
+            end
 
             rootPath = experimentContext.getExperimentRootPath();
             if strlength(rootPath) == 0
@@ -45,6 +77,8 @@ classdef instrument_strainController < instrumentInterface
                 address_K2450_B = options.address_K2450_B, ...
                 address_Montana2 = options.address_Montana2, ...
                 address_OptiCool = options.address_OptiCool, ...
+                address_FourNine = options.address_FourNine, ...
+                port_FourNine = options.port_FourNine, ...
                 cryostat = options.cryostat, ...
                 strainCellNumber = options.strainCellNumber, ...
                 outerCurrentLimit = options.outerCurrentLimit, ...
@@ -57,29 +91,10 @@ classdef instrument_strainController < instrumentInterface
             %dogSet(obj.handle_strainWatchdog, "V_str_i", 0);
             % Worker handshake completes before strainWatchdog finishes opening hardware.
             dogSet(obj.handle_strainWatchdog, "frequency", 100E3, startupTimeout);
-
-            if options.cryostat == "OptiCool"
-                % dogSet(obj.handle_strainWatchdog, "Z_short_r", 5.68);
-                % dogSet(obj.handle_strainWatchdog, "Z_short_theta", deg2rad(22.2));
-                % dogSet(obj.handle_strainWatchdog, "Z_open_r", 28.9E6);
-                % dogSet(obj.handle_strainWatchdog, "Z_open_theta", deg2rad(106.7));
-                %20250904 internal calibration all on
-                dogSet(obj.handle_strainWatchdog, "Z_short_r", 5.56, startupTimeout);
-                dogSet(obj.handle_strainWatchdog, "Z_short_theta", deg2rad(20.5), startupTimeout);
-                dogSet(obj.handle_strainWatchdog, "Z_open_r", 27.9E6, startupTimeout);
-                dogSet(obj.handle_strainWatchdog, "Z_open_theta", deg2rad(104.2), startupTimeout);
-            elseif options.cryostat == "Montana2"
-                %20250409
-                % dogSet(obj.handle_strainWatchdog, "Z_short_r", 1.783);
-                % dogSet(obj.handle_strainWatchdog, "Z_short_theta", deg2rad(29.85));
-                % dogSet(obj.handle_strainWatchdog, "Z_open_r", 27.9E6);
-                % dogSet(obj.handle_strainWatchdog, "Z_open_theta", deg2rad(104.17));
-                %20250904 new LCR meter
-                dogSet(obj.handle_strainWatchdog, "Z_short_r", 2.402, startupTimeout);
-                dogSet(obj.handle_strainWatchdog, "Z_short_theta", deg2rad(41.89), startupTimeout);
-                dogSet(obj.handle_strainWatchdog, "Z_open_r", 20E9, startupTimeout);
-                dogSet(obj.handle_strainWatchdog, "Z_open_theta", deg2rad(65), startupTimeout);
-            end
+            dogSet(obj.handle_strainWatchdog, "Z_short_r", Z_short_r, startupTimeout);
+            dogSet(obj.handle_strainWatchdog, "Z_short_theta", Z_short_theta, startupTimeout);
+            dogSet(obj.handle_strainWatchdog, "Z_open_r", Z_open_r, startupTimeout);
+            dogSet(obj.handle_strainWatchdog, "Z_open_theta", Z_open_theta, startupTimeout);
 
             tareFiles = dir(fullfile(obj.logDir, "tareData_*.mat"));
             if ~isempty(tareFiles)
