@@ -150,6 +150,7 @@
 %   rack.addInstrument(handle_K2450, "K2450_A");
 %
 % STEP 5: add channels to rack (user-facing names used by smget/smset)
+% Keep userChanName short and clear for manual typing; it must be unique in the rack.
 % Full signature (matches explicit-rack debug scripts like tests/demo_nE.m):
 %   rack.addChannel("instName", "instChanName", "userChanName", rampRate, rampThreshold, softMin, softMax)
 %
