@@ -33,16 +33,18 @@
 % In demos/demo.m, set BreakoutBox4x8_COM and enable BreakoutBox4x8_Use=1.
 % Also enable counter_Use=1 when using the saved 401-circuit scan.
 % The instrument is named BreakoutBox4x8; default rack channels use short names:
-%   M1, M2, M3, M4, M
+%   M1, M2, M3, M4, M, nPins
 %   smset("M1", -1); % measurement pin 1 -> device contact 7
 %   smset("M", [1 6 2 5]); % update all four destinations together
 %   smget("M")
+%   smset("nPins", 6); % use device contacts 1..6 for future writes; 7 now selects 1
 %   smset("M", zeros(4,1)); % float all four measurement pins
 % Serial: 500000 baud, LF, EBB4X8 protocol 2. Startup, close and communication
 % failures leave latching contacts in place; no automatic float reset is sent.
 % M1..M4 accept exactly representable integers: literal 0=float; nonzero values
-% wrap modulo 8 over contacts 1..8. Examples: 9->1, 16->8, -1->7, -8->8.
-% Readback reports canonical 0..8 destinations, or NaN for unknown rows after reset.
+% wrap over 1..nPins (integer 1..8, default 8 per driver instance). A nonzero
+% multiple of nPins selects the last pin. Changing nPins does not switch any relays.
+% Readback reports actual firmware destinations 0..8, or NaN for unknown rows after reset.
 % M reads [M1; M2; M3; M4] and accepts a four-element row or column vector,
 % applying this rule elementwise. Use rack-backed smset("M", [1 6 2 5]).
 % The main demo leaves M1..M4 unbounded at rack level so modulo inputs work;
@@ -50,7 +52,7 @@
 % Setting M uses one firmware A command: all new connections are made before
 % any old connection is opened, with fewer USB transactions than four sets.
 % Keep rampRates/rampThresholds empty: contact selection is discrete.
-% Every set consumes and validates the firmware completion ACK. The default
+% Every route set consumes and validates the firmware completion ACK. The default
 % requireSetCheck=true additionally queries firmware state; this verifies the
 % stored switch command, not physical contact continuity or analog settling.
 % Firmware errors E4/E5 report out-of-range supply or shift-register/power failure.

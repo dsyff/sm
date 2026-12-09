@@ -16,7 +16,7 @@ commands are not implemented by the delivered firmware or instrument.
 Enable `BreakoutBox4x8_Use` in a working copy of the [main demo](../../../demos/demo.m)
 and set `BreakoutBox4x8_COM`. Its recipe uses friendly instrument name
 `BreakoutBox4x8`, handle `handle_BreakoutBox4x8`, and short rack channel names
-`M1` through `M4` and `M`. After setup, use `smset("M1", -1)` to select
+`M1` through `M4`, `M`, and `nPins`. With the default eight pins, use `smset("M1", -1)` to select
 device contact 7, `smset("M", [1 6 2 5])` to set all four destinations, or
 `smget("M")` to read them. `smset("M", zeros(4,1))` floats all four pins.
 The distributed main demo leaves the instrument disabled and contains its
@@ -55,12 +55,17 @@ destinations = smget("M");  % 4-by-1 destinations; NaN means unknown after reset
 
 | Instrument and default rack channel | Current meaning |
 |---|---|
-| `M1` ... `M4` | Finite, exactly representable integer; literal 0=float, nonzero values wrap modulo 8 over device contacts 1...8 |
+| `M1` ... `M4` | Finite, exactly representable integer; literal 0=float, nonzero values wrap over device contacts 1...`nPins` |
 | `M` | Set a four-element row or column vector in `[M1 M2 M3 M4]` order using the same rule elementwise; read the canonical column vector `[M1; M2; M3; M4]`, each 0...8 or NaN when unknown |
+| `nPins` | Number of device pins to wrap over, an integer from 1 through 8; defaults to 8 for each new MATLAB instrument instance |
 
-For nonzero inputs, a modulo-8 remainder of zero selects device contact 8.
-Thus 9 selects 1, 16 selects 8, -1 selects 7, and -8 selects 8. Only the
-literal input 0 floats a measurement pin.
+For a device wired to contacts 1 through 6, use `smset("nPins", 6)` before
+setting routes. Then 7 selects 1, -1 selects 5, and both 6 and -6 select 6.
+Only literal zero floats a measurement pin. Read the setting with `smget("nPins")`.
+Setting `nPins` sends no USB command. If a row was on contact 8 it stays there
+and reads back as 8 until explicitly set again. Setcheck verifies the destination
+acknowledged at the time of the write. The saved eight-position scan is unchanged;
+for a shorter circuit, also adjust the inner point count and endpoints in the GUI.
 
 After a controller reset, the latching contacts remain untouched but their
 positions are unknown to firmware. Reads return NaN for each unknown row;
@@ -82,9 +87,9 @@ one contact in the direction of increasing contact numbers. Nonzero values
 beyond 8 wrap to the next contact without passing through float, so the linear
 ranges above preserve the contact offsets at every step.
 
-Every SET consumes the firmware's completion acknowledgment, even with
+Every route SET consumes the firmware's completion acknowledgment, even with
 `requireSetCheck=false`. With setcheck enabled, a separate query compares the
-stored destinations exactly using the same modular rules. Readback means
+stored destinations with the previously acknowledged targets. Readback means
 **firmware-commanded state with verified shift-chain communication**, not
 measured electrical contact continuity. The PCB has no contact feedback.
 
@@ -277,8 +282,9 @@ coil pulses and settling intervals.
 | `Adddd` | Set all four canonical destinations; reply `Sdddd` |
 | `F` | Reset all 32 relays; reply `S0000` on success |
 
-Host code wraps nonzero inputs over contacts 1...8 and preserves literal zero
-as float; firmware accepts canonical digits only. Error responses are `E1`
+Host code wraps nonzero inputs over contacts 1...`nPins` and preserves literal zero
+as float. `nPins` is local to MATLAB; firmware accepts canonical digits 0...8.
+Error responses are `E1`
 syntax/unknown command, `E2` line longer than
 five characters, `E3` invalid row/destination, `E4` coil supply outside its
 allowed range before a command, `E5` shift echo mismatch or power failure

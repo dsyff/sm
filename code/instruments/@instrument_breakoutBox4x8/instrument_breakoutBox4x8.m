@@ -1,10 +1,15 @@
 classdef instrument_breakoutBox4x8 < instrumentInterface
     % 4 measurement rows x 8 device contacts; firmware EBB4X8 protocol 2.
-    % M1..M4: literal 0 floats; nonzero integers wrap over contacts 1..8.
+    % M1..M4: literal 0 floats; nonzero integers wrap over contacts 1..nPins.
     % M reads or sets all four destinations in one transaction.
     % Readback verifies firmware state, not physical relay continuity.
     % Unknown rows read NaN. Opening, closing and flushing preserve contacts.
     % Explicit connection changes make before break.
+
+    properties (Access = private)
+        nPins = 8;
+        lastDestinations = cell(5, 1); % Acknowledged targets for M1..M4 and M.
+    end
 
     methods
         function obj = instrument_breakoutBox4x8(address)
@@ -35,6 +40,7 @@ classdef instrument_breakoutBox4x8 < instrumentInterface
                 obj.addChannel("M" + measurementPin);
             end
             obj.addChannel("M", 4);
+            obj.addChannel("nPins");
             obj.setInterval = seconds(0);
             obj.setTimeout = seconds(1);
         end
@@ -59,11 +65,17 @@ classdef instrument_breakoutBox4x8 < instrumentInterface
     end
 
     methods (Access = ?instrumentInterface)
-        function getWriteChannelHelper(obj, ~)
-            writeline(obj.communicationHandle, "G");
+        function getWriteChannelHelper(obj, channelIndex)
+            if channelIndex ~= 6 % nPins is a driver setting.
+                writeline(obj.communicationHandle, "G");
+            end
         end
 
         function getValues = getReadChannelHelper(obj, channelIndex)
+            if channelIndex == 6
+                getValues = obj.nPins;
+                return;
+            end
             state = obj.readState();
             if channelIndex <= 4
                 getValues = state(channelIndex);
@@ -73,12 +85,20 @@ classdef instrument_breakoutBox4x8 < instrumentInterface
         end
 
         function setWriteChannelHelper(obj, channelIndex, setValues)
+            if channelIndex == 6
+                if ~isreal(setValues) || ~ismember(setValues, 1:8)
+                    error("instrument_breakoutBox4x8:InvalidPinCount", "nPins must be an integer from 1 to 8.");
+                end
+                obj.nPins = setValues;
+                return;
+            end
             if ~isreal(setValues) || any(~isfinite(setValues) | ...
                     setValues ~= fix(setValues) | abs(setValues) > flintmax)
                 error("instrument_breakoutBox4x8:InvalidInteger", ...
                     "Each setpoint must be a finite, exactly representable integer.");
             end
-            target = obj.canonicalDestinations(setValues);
+            target = double(mod(int64(setValues), int64(obj.nPins)));
+            target(target == 0 & setValues ~= 0) = obj.nPins;
             if channelIndex <= 4
                 command = sprintf("M%d%d", channelIndex, target);
             else
@@ -93,24 +113,24 @@ classdef instrument_breakoutBox4x8 < instrumentInterface
                 error("instrument_breakoutBox4x8:SetMismatch", ...
                     "Firmware acknowledged a different destination after '%s'.", command);
             end
+            obj.lastDestinations{channelIndex} = target;
         end
 
         function TF = setCheckChannelHelper(obj, channelIndex, channelLastSetValues)
+            if channelIndex == 6
+                TF = obj.nPins == channelLastSetValues;
+                return;
+            end
             state = obj.getChannelByIndex(channelIndex);
             if any(isnan(state))
                 error("instrument_breakoutBox4x8:UnknownState", ...
                     "Cannot verify an unknown relay state; explicitly command the intended connection.");
             end
-            TF = isequal(state, obj.canonicalDestinations(channelLastSetValues));
+            TF = isequal(state, obj.lastDestinations{channelIndex}); % nPins may have changed since the write.
         end
     end
 
     methods (Access = private)
-        function targets = canonicalDestinations(~, values)
-            targets = mod(values, 8);
-            targets(targets == 0 & values ~= 0) = 8;
-        end
-
         function state = readState(obj)
             reply = char(readline(obj.communicationHandle));
             if numel(reply) == 2 && reply(1) == 'E' && reply(2) >= '1' && reply(2) <= '5'

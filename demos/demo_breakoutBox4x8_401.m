@@ -44,7 +44,8 @@ if counter_Use
 end
 
 if BreakoutBox4x8_Use
-    % M1..M4 select device contacts: 0 floats; nonzero integers wrap over 1..8 (9 -> 1, 16 -> 8).
+    % M1..M4: 0 floats; nonzero integers wrap over 1..nPins (default 8).
+    % smset("nPins", 6) uses contacts 1..6 for future writes without switching any relay.
     % Protocol 2 preserves contacts on reset; unknown rows read NaN until explicitly set.
     % M reads/writes all four together, e.g. smset("M", [1 6 2 5]); known readback is 0..8.
     % This scan uses M1=source, M2=drain, M3=probe A, M4=probe B.
@@ -54,6 +55,7 @@ if BreakoutBox4x8_Use
         recipe.addChannel("BreakoutBox4x8", "M" + measurementPin, "M" + measurementPin);
     end
     recipe.addChannel("BreakoutBox4x8", "M", "M");
+    recipe.addChannel("BreakoutBox4x8", "nPins", "nPins");
 end
 
 %% wrap up setup

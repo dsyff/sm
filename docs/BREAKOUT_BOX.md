@@ -9,7 +9,7 @@ timing limits, current protocol, and the changes needed for a future full
 - [MATLAB class: instrument_breakoutBox4x8](../code/instruments/@instrument_breakoutBox4x8/instrument_breakoutBox4x8.m)
 - [Bundled Arduino sketch](../code/instruments/@instrument_breakoutBox4x8/arduino/breakout_box_4x8/breakout_box_4x8.ino)
 - [Main setup demo](../demos/demo.m): set `BreakoutBox4x8_COM`, then enable
-  `BreakoutBox4x8_Use`. It registers read/write channels M1..M4 and M.
+  `BreakoutBox4x8_Use`. It registers read/write channels M1..M4, M and nPins.
   Also enable `counter_Use` when using the saved circuit scan.
 - [401-circuit setup demo](../demos/demo_breakoutBox4x8_401.m) and its
   [saved scan definition](../demos/demo_breakoutBox4x8_401_scan.mat): the script
@@ -20,8 +20,11 @@ timing limits, current protocol, and the changes needed for a future full
   points. It has no finish/cancel set actions and leaves the last connections
   in place.
 
-M1..M4 reserve literal zero for float; nonzero integers wrap modulo 8 over
-contacts 1..8. Thus 9 selects 1, 16 selects 8, -1 selects 7, and -8 selects 8.
+M1..M4 reserve literal zero for float; all other integers wrap over `1..nPins`.
+`nPins` defaults to 8. For a device wired to contacts 1..6, use `smset("nPins", 6)`;
+7 then selects 1, -1 selects 5, and ±6 select 6. `smget("nPins")` reads the
+setting. Changing it affects future route writes only; existing connections
+and their readbacks stay unchanged. No firmware update is required.
 `M` reads `[M1; M2; M3; M4]` and accepts a four-element row or column vector
 with the same rule applied elementwise. Use
 `smset("M", [1 6 2 5])` for a grouped update or `smset("M", zeros(4,1))`
