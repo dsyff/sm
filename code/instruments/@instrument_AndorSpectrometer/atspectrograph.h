@@ -9,7 +9,10 @@ extern "C" {
   #define WINAPI
   #define DLL_DEF
 #else
-  #include <windows.h>
+  /* Only the calling convention is needed; avoid parsing the Windows SDK in MATLAB. */
+  #ifndef WINAPI
+    #define WINAPI __stdcall
+  #endif
 	#if defined (EXPORT_SPECTROGRAPH_INTERFACE)
 		#define DLL_DEF __declspec(dllexport)
 	#elif defined (_BUILDMICRODLL)

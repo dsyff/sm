@@ -7,14 +7,13 @@ classdef instrument_AndorSpectrometer < instrumentInterface
     % a fresh acquisition sized to the requested channel.
     
     properties (Constant, Access = private)
-        %vertical and horizontal shift speeds. faster means better fidelity at last pixels to read. slower means lower noise
-        DEFAULT_VSSpeed = int32(1); % 0 = 8.25 uS per shift on iDus. larger is slower
-        DEFAULT_HSSPEED = int32(0); % 0 = 0.1 MHz for iDus. larger is slower
-        %amplifiers. some models only have preamp
-        DEFAULT_PREAMP_GAIN = int32(1); % 0 = low gain, 1 = high gain. more gain reduces read noise ratio but saturates earlier
-        DEFAULT_OUTAMP_TYPE = int32(0); % 0 for below 750 nm, 1 for above 750 nm
+        % SDK indices are camera-dependent; cameraInfo reports the corresponding values.
+        DEFAULT_VSSpeed = int32(1);
+        DEFAULT_HSSPEED = int32(0);
+        DEFAULT_PREAMP_GAIN = int32(1);
+        DEFAULT_OUTAMP_TYPE = int32(0);
         %more settings
-        DEFAULT_AD_CHANNEL = int32(0); % 0 is slower and better for faint signal, 1 is faster but harder to saturate
+        DEFAULT_AD_CHANNEL = int32(0);
         % DEFAULT_VSAMPLITUDE retained for reference; VSAmplitude is not actively configured
         % DEFAULT_VSAMPLITUDE = int32(0);
         DEFAULT_EXPOSURE = 0.1; % seconds
@@ -30,7 +29,6 @@ classdef instrument_AndorSpectrometer < instrumentInterface
         TEMP_STATUS_MIN = int32(20034);
         TEMP_STATUS_MAX = int32(20042);
         DRV_IDLE = int32(20073);
-        DRV_NOT_AVAILABLE = int32(20992);
         
         PIXELMODE_8_BIT = uint32(1);
         PIXELMODE_14_BIT = uint32(2);
@@ -42,7 +40,6 @@ classdef instrument_AndorSpectrometer < instrumentInterface
     
     properties (Access = private)
         exposureTime (1, 1) double = instrument_AndorSpectrometer.DEFAULT_EXPOSURE;
-        initialized logical = false;
         currentIndex (1, 1) double = 1;
         requestedMask logical = [];
         spectrumData_1 double = [];
@@ -61,6 +58,12 @@ classdef instrument_AndorSpectrometer < instrumentInterface
         needsAcquisition (1, 1) logical = true;
         cachedAcquisitionCount (1, 1) double = 0;
         lastAcquisitionTime (1, 1) datetime = NaT
+        cameraHandles int32 = int32.empty(1, 0);
+        cameraConfigured logical = false(1, 0);
+        cameraIndex (1, 1) double = 0;
+        temperatureTargets double = [];
+        currentOutputPort (1, 1) double = NaN;
+        cameraCapabilities
     end
     
     properties (Access = public)
@@ -79,49 +82,72 @@ classdef instrument_AndorSpectrometer < instrumentInterface
         pixelSizeX (1, 1) double = NaN;
         pixelSizeY (1, 1) double = NaN;
         spectrographGratingCount (1, 1) int32 = int32(0);
+        cameraSerialNumber (1, 1) double = NaN;
+        cameraName (1, 1) string = "";
+        availableCameras table = table();
+        temperatureRange_C (1, 2) double = [NaN NaN]; % SDK limits, not air-cooling limits
     end
     
     methods
         
-        function obj = instrument_AndorSpectrometer(address)
+        function obj = instrument_AndorSpectrometer(address, options)
             arguments
                 address (1, 1) string = "AndorSpectrometer";
+                options.cameraSerialNumber (1, 1) double = NaN;
             end
             
             obj@instrumentInterface();
             
             obj.address = address;
-            experimentContext.print("instrument_AndorSpectrometer: Initializing CCD (Andor SDK, defaults, cooling)...");
+            experimentContext.print("instrument_AndorSpectrometer: Loading cameras and spectrograph...");
             try
-                obj.initializeCamera();
-            catch cameraInitError
-                firstReport = getReport(cameraInitError, 'extended', 'hyperlinks', 'off');
-                warning("instrument_AndorSpectrometer:CameraInitRetry", ...
-                    "CCD initialization failed on first attempt. Error details:\n%s\nRetrying once...", firstReport);
-                try
-                    obj.initializeCamera();
-                catch cameraRetryError
-                    secondReport = getReport(cameraRetryError, 'extended', 'hyperlinks', 'off');
-                    error("instrument_AndorSpectrometer:CameraInitFailed", ...
-                        "CCD initialization failed after retry.\nFirst error:\n%s\nSecond error:\n%s", ...
-                        firstReport, secondReport);
+                requestedSerial = options.cameraSerialNumber;
+                dllDir = fullfile(fileparts(which(class(obj))), "dlls");
+                for name = ["ATMCD64CS.dll", "atmcd64d.dll", "atspectrograph.dll", "libusb0.dll", "ftd2xx.dll"]
+                    if ~isfile(fullfile(dllDir, name))
+                        error("instrument_AndorSpectrometer:MissingDependency", "Missing Andor dependency: %s", fullfile(dllDir, name));
+                    end
                 end
-            end
-            experimentContext.print("instrument_AndorSpectrometer: CCD ready; attempting spectrograph initialization...");
-            try
+                setenv("PATH", dllDir + ";" + string(getenv("PATH")));
+                NET.addAssembly(fullfile(dllDir, "ATMCD64CS.dll"));
+                obj.communicationHandle = ATMCD64CS.AndorSDK();
+                handle = obj.communicationHandle;
+                [ret, count] = handle.GetAvailableCameras(int32(0));
+                obj.checkCCDStatus(ret, "GetAvailableCameras");
+                if count == 0
+                    error("instrument_AndorSpectrometer:NoCameras", "No SDK2 cameras detected. Check power, USB drivers and other camera applications.");
+                end
+                serials = zeros(double(count), 1);
+                names = strings(double(count), 1);
+                for k = 1:double(count)
+                    [ret, cameraHandle] = handle.GetCameraHandle(int32(k - 1), int32(0));
+                    obj.checkCCDStatus(ret, "GetCameraHandle");
+                    obj.checkCCDStatus(handle.SetCurrentCamera(cameraHandle), "SetCurrentCamera");
+                    obj.checkCCDStatus(handle.Initialize(char(dllDir)), "Initialize");
+                    obj.cameraHandles(end + 1) = cameraHandle; % Track each successful initialization for cleanup.
+                    [ret, serial] = handle.GetCameraSerialNumber(int32(0));
+                    obj.checkCCDStatus(ret, "GetCameraSerialNumber");
+                    [ret, name] = handle.GetHeadModel(blanks(260));
+                    obj.checkCCDStatus(ret, "GetHeadModel");
+                    serials(k) = double(serial);
+                    names(k) = strtrim(string(name));
+                end
+                obj.availableCameras = table(serials, names, VariableNames = ["serialNumber", "name"]);
+                obj.cameraConfigured = false(1, double(count));
+                obj.temperatureTargets = nan(1, double(count));
+                if isnan(requestedSerial)
+                    if count ~= 1
+                        error("instrument_AndorSpectrometer:CameraSelectionRequired", ...
+                            "Multiple cameras detected (%s). Supply cameraSerialNumber in the constructor.", join(string(serials), ", "));
+                    end
+                    requestedSerial = serials(1);
+                end
+                obj.selectCamera(requestedSerial);
                 obj.initializeSpectrograph();
-            catch spectroInitError
-                firstReport = getReport(spectroInitError, 'extended', 'hyperlinks', 'off');
-                warning("instrument_AndorSpectrometer:SpectrographInitRetry", ...
-                    "Spectrograph initialization failed on first attempt. Error details:\n%s\nRetrying once...", firstReport);
-                try
-                    obj.initializeSpectrograph();
-                catch spectroRetryError
-                    secondReport = getReport(spectroRetryError, 'extended', 'hyperlinks', 'off');
-                    error("instrument_AndorSpectrometer:SpectrographInitFailed", ...
-                        "Spectrograph initialization failed after retry.\nFirst error:\n%s\nSecond error:\n%s", ...
-                        firstReport, secondReport);
-                end
+            catch initializationError
+                obj.shutdownSpectrograph();
+                obj.shutdownCamera();
+                rethrow(initializationError);
             end
             experimentContext.print("instrument_AndorSpectrometer: Startup complete—temperature, wavelength, and grating channels ready.");
             obj.addChannel("temperature_C", setTolerances = 2);
@@ -133,6 +159,8 @@ classdef instrument_AndorSpectrometer < instrumentInterface
             obj.addChannel("counts_single");
             obj.addChannel("counts_double", uint64(2));
             obj.addChannel("counts_triple", uint64(3));
+            obj.addChannel("camera_serial");
+            obj.addChannel("camera_output_port"); % 0 direct, 1 side
             
         end
         
@@ -149,6 +177,10 @@ classdef instrument_AndorSpectrometer < instrumentInterface
             % ACQUIREIMAGE captures a full 2D frame from the detector.
             % Returns double precision matrix sized [yPixels, xPixels].
             
+            obj.selectSDKCamera();
+            if ~bitand(uint32(obj.cameraCapabilities.ulReadModes), uint32(1))
+                error("instrument_AndorSpectrometer:ImageModeUnavailable", "Camera %g does not support full-image readout.", obj.cameraSerialNumber);
+            end
             handle = obj.communicationHandle;
             
             obj.checkCCDStatus(handle.SetReadMode(obj.READ_MODE_IMAGE), "SetReadModeImage");
@@ -197,6 +229,50 @@ classdef instrument_AndorSpectrometer < instrumentInterface
                 info.index, info.lines_per_mm, blazeText, info.home, info.offset);
         end
 
+        function info = cameraInfo(obj)
+            % Plain MATLAB data can be returned through engine.evalOnEngine.
+            obj.selectSDKCamera();
+            obj.getWriteChannelHelper(1);
+            obj.refreshExposureTime();
+            [ret, coolerOn] = obj.communicationHandle.IsCoolerOn(int32(0));
+            obj.checkCCDStatus(ret, "IsCoolerOn");
+            obj.getWriteChannelHelper(11);
+            info = struct("serialNumber", obj.cameraSerialNumber, "name", obj.cameraName, ...
+                "availableCameras", obj.availableCameras, "xPixels", obj.xPixels, "yPixels", obj.yPixels, ...
+                "pixelSize_um", [obj.pixelSizeX obj.pixelSizeY], "bitDepth", obj.bitDepth, ...
+                "temperature_C", obj.currentTemperature, "temperatureStatusCode", obj.lastTemperatureStatus, ...
+                "temperatureTargetCommanded_C", obj.temperatureTargets(obj.cameraIndex), ...
+                "temperatureRange_C", obj.temperatureRange_C, "coolerOn", logical(coolerOn), ...
+                "exposure_s", obj.exposureTime, "outputPort", obj.currentOutputPort, ...
+                "readMode", "full vertical binning", "acquisitionMode", "single scan", "triggerMode", "internal", ...
+                "adChannel", obj.DEFAULT_AD_CHANNEL, "outputAmplifier", obj.DEFAULT_OUTAMP_TYPE, ...
+                "preAmpGainIndex", NaN, "preAmpGain", NaN, "horizontalSpeedIndex", NaN, ...
+                "horizontalSpeed_MHz", NaN, "verticalSpeedIndex", NaN, "verticalSpeed_us", NaN);
+            if bitand(uint32(obj.cameraCapabilities.ulSetFunctions), uint32(512))
+                [ret, gain] = obj.communicationHandle.GetPreAmpGain(obj.DEFAULT_PREAMP_GAIN, single(0));
+                obj.checkCCDStatus(ret, "GetPreAmpGain");
+                info.preAmpGainIndex = obj.DEFAULT_PREAMP_GAIN;
+                info.preAmpGain = double(gain);
+            end
+            if bitand(uint32(obj.cameraCapabilities.ulSetFunctions), uint32(2))
+                [ret, speed] = obj.communicationHandle.GetHSSpeed(obj.DEFAULT_AD_CHANNEL, obj.DEFAULT_OUTAMP_TYPE, obj.DEFAULT_HSSPEED, single(0));
+                obj.checkCCDStatus(ret, "GetHSSpeed");
+                info.horizontalSpeedIndex = obj.DEFAULT_HSSPEED;
+                info.horizontalSpeed_MHz = double(speed);
+            end
+            if bitand(uint32(obj.cameraCapabilities.ulSetFunctions), uint32(1))
+                [ret, speed] = obj.communicationHandle.GetVSSpeed(obj.DEFAULT_VSSpeed, single(0));
+                obj.checkCCDStatus(ret, "GetVSSpeed");
+                info.verticalSpeedIndex = obj.DEFAULT_VSSpeed;
+                info.verticalSpeed_us = double(speed);
+            end
+            if nargout == 0
+                experimentContext.print("%s", formattedDisplayText(info));
+                experimentContext.print("Available cameras:\n%s", formattedDisplayText(obj.availableCameras));
+                experimentContext.print("Camera/port selection is independent. Readout indices describe this driver's applied settings; NaN means not configured. Temperature range is the SDK range, not guaranteed air cooling.");
+            end
+        end
+
         function ccdCounts = flushCCD(obj)
             ccdCounts = [];
             handle = obj.communicationHandle;
@@ -212,6 +288,7 @@ classdef instrument_AndorSpectrometer < instrumentInterface
     methods (Access = ?instrumentInterface)
         
         function getWriteChannelHelper(obj, channelIndex)
+            obj.selectSDKCamera();
             switch channelIndex
                 case 1 % temperature_C
                     handle = obj.communicationHandle;
@@ -239,6 +316,23 @@ classdef instrument_AndorSpectrometer < instrumentInterface
                     obj.prepareCountsForChannel(2);
                 case 9 % counts_triple
                     obj.prepareCountsForChannel(3);
+                case 10 % camera_serial
+                    [ret, serial] = obj.communicationHandle.GetCameraSerialNumber(int32(0));
+                    obj.checkCCDStatus(ret, "GetCameraSerialNumber");
+                    obj.cameraSerialNumber = double(serial);
+                case 11 % camera_output_port
+                    [ret, port] = calllib(obj.ATSPECTROGRAPH_LIB_ALIAS, "ATSpectrographGetFlipperMirror", ...
+                        obj.spectrographDevice, "OUTPUT_FLIPPER", int32(0));
+                    obj.checkSpectrographStatus(ret, "ATSpectrographGetFlipperMirror");
+                    portIndex = find(["DIRECT", "SIDE"] == string(port));
+                    if ~isscalar(portIndex)
+                        error("instrument_AndorSpectrometer:OutputPort", "Unexpected output port returned by the spectrograph: %s.", string(port));
+                    end
+                    if obj.currentOutputPort ~= portIndex - 1
+                        obj.wavelengthData = [];
+                        obj.invalidateSpectrumCache();
+                    end
+                    obj.currentOutputPort = portIndex - 1;
             end
         end
         
@@ -260,18 +354,30 @@ classdef instrument_AndorSpectrometer < instrumentInterface
                 case {7, 8, 9} % counts_single/counts_double/counts_triple
                     getValues = obj.pendingCounts;
                     obj.pendingCounts = NaN;
+                case 10
+                    getValues = obj.cameraSerialNumber;
+                case 11
+                    getValues = obj.currentOutputPort;
             end
         end
         
         function setWriteChannelHelper(obj, channelIndex, setValues)
+            obj.selectSDKCamera();
             switch channelIndex
                 case 1 % temperature_C
                     targetTemperature = setValues(1);
+                    if ~isfinite(targetTemperature) || targetTemperature < obj.temperatureRange_C(1) || targetTemperature > obj.temperatureRange_C(2)
+                        error("instrument_AndorSpectrometer:TemperatureRange", "Camera %g accepts temperature setpoints in [%g, %g] C (SDK limits).", ...
+                            obj.cameraSerialNumber, obj.temperatureRange_C(1), obj.temperatureRange_C(2));
+                    end
                     handle = obj.communicationHandle;
                     targetTemperatureInt = int32(round(targetTemperature));
                     obj.checkCCDStatus(handle.SetTemperature(targetTemperatureInt), "SetTemperature");
+                    obj.temperatureTargets(obj.cameraIndex) = double(targetTemperatureInt);
+                    obj.checkCCDStatus(handle.CoolerON(), "CoolerON");
                     obj.currentTemperature = NaN;
                     obj.lastTemperatureStatus = int32(0);
+                    obj.invalidateSpectrumCache();
                 case 2 % exposure_time
                     newExposure = setValues(1);
                     assert(newExposure > 0, "instrument_AndorSpectrometer:InvalidExposure", ...
@@ -312,6 +418,19 @@ classdef instrument_AndorSpectrometer < instrumentInterface
                         "instrument_AndorSpectrometer:InvalidIndex", ...
                         "Pixel index must be between 1 and %d.", obj.pixelCount);
                     obj.prepareCounts(idx);
+                case 10 % camera_serial
+                    obj.selectCamera(setValues(1));
+                case 11 % camera_output_port
+                    port = setValues(1);
+                    if ~ismember(port, [0 1])
+                        error("instrument_AndorSpectrometer:OutputPort", "camera_output_port must be 0 (direct) or 1 (side).");
+                    end
+                    ports = ["DIRECT", "SIDE"];
+                    obj.checkSpectrographStatus(calllib(obj.ATSPECTROGRAPH_LIB_ALIAS, "ATSpectrographSetFlipperMirror", ...
+                        obj.spectrographDevice, "OUTPUT_FLIPPER", ports(port + 1)), "ATSpectrographSetFlipperMirror");
+                    obj.currentOutputPort = port;
+                    obj.invalidateSpectrumCache();
+                    obj.updateWavelengthCache();
                 otherwise
                     setWriteChannelHelper@instrumentInterface(obj, channelIndex, setValues);
             end
@@ -320,109 +439,112 @@ classdef instrument_AndorSpectrometer < instrumentInterface
     end
     
     methods (Access = private)
-        function initializeCamera(obj)
-            if exist("ATMCD64CS.AndorSDK", "class") ~= 8
-                try
-                    assemblyPath = matlabroot + "\ATMCD64CS.dll";
-                    NET.addAssembly(assemblyPath);
-                catch assemblyError
-                    error("instrument_AndorSpectrometer:AssemblyLoadFailed", ...
-                        "Failed to load ATMCD64CS assembly from matlabroot. %s", assemblyError.message);
-                end
+        function selectSDKCamera(obj)
+            obj.checkCCDStatus(obj.communicationHandle.SetCurrentCamera(obj.cameraHandles(obj.cameraIndex)), "SetCurrentCamera");
+        end
 
-                if exist("ATMCD64CS.AndorSDK", "class") ~= 8
-                    error("instrument_AndorSpectrometer:MissingClass", ...
-                        "ATMCD64CS.AndorSDK class not available after loading ATMCD64CS.dll from matlabroot.");
+        function selectCamera(obj, serial)
+            index = find(obj.availableCameras.serialNumber == serial);
+            if ~isscalar(index)
+                error("instrument_AndorSpectrometer:UnknownCamera", "Camera serial %g is not uniquely present. Available serials: %s.", ...
+                    serial, join(string(obj.availableCameras.serialNumber), ", "));
+            end
+            if obj.cameraIndex > 0
+                obj.selectSDKCamera();
+                [ret, status] = obj.communicationHandle.GetStatus(int32(0));
+                obj.checkCCDStatus(ret, "GetStatus");
+                if status ~= obj.DRV_IDLE
+                    error("instrument_AndorSpectrometer:CameraBusy", "Finish acquisition before changing camera.");
                 end
             end
+            obj.cameraIndex = index;
+            obj.cameraSerialNumber = serial;
+            obj.cameraName = obj.availableCameras.name(index);
+            obj.selectSDKCamera();
+            obj.initializeCamera();
+            obj.currentIndex = 1;
+            obj.currentTemperature = NaN;
+            obj.lastTemperatureStatus = int32(0);
+            obj.lastAcquisitionTime = NaT;
+            if obj.spectrographInitialized
+                obj.pushSpectrographPixelGeometry();
+                obj.updateWavelengthCache();
+            end
+        end
 
-            obj.communicationHandle = ATMCD64CS.AndorSDK();
+        function initializeCamera(obj)
             handle = obj.communicationHandle;
-            obj.checkCCDStatus(handle.Initialize(""), "Initialize");
-            obj.initialized = true;
-
-            obj.checkCCDStatus(handle.SetReadMode(obj.READ_MODE_FVB), "SetReadMode");
-            obj.checkCCDStatus(handle.SetAcquisitionMode(obj.ACQ_MODE_SINGLE_SCAN), "SetAcquisitionMode");
-            obj.checkCCDStatus(handle.SetTriggerMode(obj.DEFAULT_TRIGGER_MODE), "SetTriggerMode");
-            obj.checkCCDStatus(handle.SetExposureTime(obj.exposureTime), "SetExposureTime");
-            obj.exposureTime = instrument_AndorSpectrometer.DEFAULT_EXPOSURE;
-            obj.checkCCDStatus(handle.SetVSSpeed(obj.DEFAULT_VSSpeed), "SetVSSpeed");
-            obj.checkCCDStatus(handle.SetADChannel(obj.DEFAULT_AD_CHANNEL), "SetADChannel");
-            % obj.checkCCDStatus(handle.SetVSAmplitude(obj.DEFAULT_VSAMPLITUDE), "SetVSAmplitude");
-            obj.checkCCDStatus(handle.SetHSSpeed(obj.DEFAULT_OUTAMP_TYPE, obj.DEFAULT_HSSPEED), "SetHSSpeed");
-            obj.checkCCDStatus(handle.SetPreAmpGain(obj.DEFAULT_PREAMP_GAIN), "SetPreAmpGain");
-
-            detectorX = int32(0);
-            detectorY = int32(0);
-            [ret, detectorX, detectorY] = handle.GetDetector(detectorX, detectorY);
+            capabilitiesType = handle.GetType().Assembly.GetType("ATMCD64CS.AndorSDK+AndorCapabilities");
+            capabilities = System.Activator.CreateInstance(capabilitiesType);
+            capabilities.ulSize = uint32(System.Runtime.InteropServices.Marshal.SizeOf(capabilities));
+            [ret, capabilities] = handle.GetCapabilities(capabilities);
+            obj.checkCCDStatus(ret, "GetCapabilities");
+            obj.cameraCapabilities = capabilities;
+            if ~bitand(uint32(capabilities.ulReadModes), uint32(8))
+                error("instrument_AndorSpectrometer:ReadModeUnavailable", "Camera %g does not support full vertical binning.", obj.cameraSerialNumber);
+            end
+            obj.pixelModeColorValue = bitshift(uint32(capabilities.ulPixelMode), -16);
+            if obj.pixelModeColorValue ~= 0
+                error("instrument_AndorSpectrometer:ColorCamera", "Spectrum acquisition requires a monochrome camera.");
+            end
+            [ret, detectorX, detectorY] = handle.GetDetector(int32(0), int32(0));
             obj.checkCCDStatus(ret, "GetDetector");
             obj.xPixels = uint32(detectorX);
             obj.yPixels = uint32(detectorY);
             obj.pixelCount = obj.xPixels;
-            assert(obj.pixelCount > 0, "instrument_AndorSpectrometer:NoPixels", ...
-                "Detector reported zero pixels.");
-
-            preAmpGainCount = int32(0);
-            [ret, preAmpGainCount] = handle.GetNumberPreAmpGains(preAmpGainCount);
-            obj.checkCCDStatus(ret, "GetNumberPreAmpGains");
-            obj.preAmpGainMax = uint32(preAmpGainCount - 1);
-
-            vsSpeedCount = int32(0);
-            [ret, vsSpeedCount] = handle.GetNumberVSSpeeds(vsSpeedCount);
-            obj.checkCCDStatus(ret, "GetNumberVSSpeeds");
-            obj.vsSpeedMax = uint32(vsSpeedCount - 1);
-
-            hsSpeedCount = int32(0);
-            [ret, hsSpeedCount] = handle.GetNumberHSSpeeds(obj.DEFAULT_AD_CHANNEL, obj.DEFAULT_OUTAMP_TYPE, hsSpeedCount);
-            obj.checkCCDStatus(ret, "GetNumberHSSpeeds");
-            obj.hsSpeedMax = uint32(hsSpeedCount - 1);
-
-            % VSAmplitude queries kept for reference; currently unused
-            % vsAmplitudeCount = int32(0);
-            % [ret, vsAmplitudeCount] = handle.GetNumberVSAmplitudes(vsAmplitudeCount);
-            % obj.checkCCDStatus(ret, "GetNumberVSAmplitudes");
-            % obj.vsAmplitudeMax = uint32(vsAmplitudeCount - 1);
-
-            bitDepthValue = int32(0);
-            [ret, bitDepthValue] = handle.GetBitDepth(obj.DEFAULT_AD_CHANNEL, bitDepthValue);
-            obj.checkCCDStatus(ret, "GetBitDepth");
-            obj.bitDepth = uint32(bitDepthValue);
-
-            capabilitiesType = handle.GetType().Assembly.GetType("ATMCD64CS.AndorSDK+AndorCapabilities");
-            if isempty(capabilitiesType)
-                error("instrument_AndorSpectrometer:MissingCapabilitiesType", ...
-                    "ATMCD64CS.AndorSDK+AndorCapabilities type not found in loaded assembly.");
-            end
-            capabilities = System.Activator.CreateInstance(capabilitiesType);
-            capabilities.ulSize = uint32(System.Runtime.InteropServices.Marshal.SizeOf(capabilities));
-            ret = handle.GetCapabilities(capabilities);
-            obj.checkCCDStatus(ret, "GetCapabilities");
-            pixelModeBits = uint32(capabilities.ulPixelMode);
-            obj.pixelModeColorValue = bitshift(pixelModeBits, -double(obj.PIXELMODE_COLOR_SHIFT));
-            if obj.pixelModeColorValue ~= 0
-                experimentContext.print("instrument_AndorSpectrometer: Camera reports non-monochrome pixel mode value %u. Spectrum reads assume grayscale ordering.", obj.pixelModeColorValue);
-            end
-
-            xSize = single(0);
-            ySize = single(0);
-            [ret, xSize, ySize] = handle.GetPixelSize(xSize, ySize);
+            [ret, xSize, ySize] = handle.GetPixelSize(single(0), single(0));
             obj.checkCCDStatus(ret, "GetPixelSize");
             obj.pixelSizeX = double(xSize);
             obj.pixelSizeY = double(ySize);
-
+            [ret, minTemperature, maxTemperature] = handle.GetTemperatureRange(int32(0), int32(0));
+            obj.checkCCDStatus(ret, "GetTemperatureRange");
+            obj.temperatureRange_C = double([minTemperature maxTemperature]);
+            [ret, bits] = handle.GetBitDepth(obj.DEFAULT_AD_CHANNEL, int32(0));
+            obj.checkCCDStatus(ret, "GetBitDepth");
+            obj.bitDepth = uint32(bits);
+            obj.vsSpeedMax = uint32(0);
+            obj.hsSpeedMax = uint32(0);
+            obj.preAmpGainMax = uint32(0);
+            if ~obj.cameraConfigured(obj.cameraIndex)
+                obj.checkCCDStatus(handle.SetReadMode(obj.READ_MODE_FVB), "SetReadMode");
+                obj.checkCCDStatus(handle.SetAcquisitionMode(obj.ACQ_MODE_SINGLE_SCAN), "SetAcquisitionMode");
+                obj.checkCCDStatus(handle.SetTriggerMode(obj.DEFAULT_TRIGGER_MODE), "SetTriggerMode");
+                obj.checkCCDStatus(handle.SetExposureTime(obj.DEFAULT_EXPOSURE), "SetExposureTime");
+                obj.checkCCDStatus(handle.SetADChannel(obj.DEFAULT_AD_CHANNEL), "SetADChannel");
+            end
+            if bitand(uint32(capabilities.ulSetFunctions), uint32(1)) % vertical readout
+                [ret, count] = handle.GetNumberVSSpeeds(int32(0));
+                obj.checkCCDStatus(ret, "GetNumberVSSpeeds");
+                obj.vsSpeedMax = uint32(count - 1);
+                if ~obj.cameraConfigured(obj.cameraIndex)
+                    obj.checkCCDStatus(handle.SetVSSpeed(obj.DEFAULT_VSSpeed), "SetVSSpeed");
+                end
+            end
+            if bitand(uint32(capabilities.ulSetFunctions), uint32(2)) % horizontal readout
+                [ret, count] = handle.GetNumberHSSpeeds(obj.DEFAULT_AD_CHANNEL, obj.DEFAULT_OUTAMP_TYPE, int32(0));
+                obj.checkCCDStatus(ret, "GetNumberHSSpeeds");
+                obj.hsSpeedMax = uint32(count - 1);
+                if ~obj.cameraConfigured(obj.cameraIndex)
+                    obj.checkCCDStatus(handle.SetHSSpeed(obj.DEFAULT_OUTAMP_TYPE, obj.DEFAULT_HSSPEED), "SetHSSpeed");
+                end
+            end
+            if bitand(uint32(capabilities.ulSetFunctions), uint32(512)) % preamp gain
+                [ret, count] = handle.GetNumberPreAmpGains(int32(0));
+                obj.checkCCDStatus(ret, "GetNumberPreAmpGains");
+                obj.preAmpGainMax = uint32(count - 1);
+                if ~obj.cameraConfigured(obj.cameraIndex)
+                    obj.checkCCDStatus(handle.SetPreAmpGain(obj.DEFAULT_PREAMP_GAIN), "SetPreAmpGain");
+                end
+            end
+            obj.cameraConfigured(obj.cameraIndex) = true;
+            obj.refreshExposureTime();
             obj.requestedMask = false(obj.pixelCount, 1);
             obj.spectrumData_1 = nan(obj.pixelCount, 1);
             obj.spectrumData_2 = nan(obj.pixelCount, 1);
             obj.spectrumData_3 = nan(obj.pixelCount, 1);
             obj.wavelengthData = [];
-            obj.pendingCounts = NaN;
-            obj.pendingWavelength = NaN;
-            obj.needsAcquisition = true;
-            obj.cachedAcquisitionCount = 0;
-
-            obj.checkCCDStatus(handle.SetTemperature(-90), "SetTemperature");
-            obj.checkCCDStatus(handle.CoolerON(), "CoolerON");
-
+            obj.invalidateSpectrumCache();
+            % Do not choose a temperature or enable cooling until temperature_C is set.
         end
 
         function refreshExposureTime(obj)
@@ -449,20 +571,11 @@ classdef instrument_AndorSpectrometer < instrumentInterface
             experimentContext.print("instrument_AndorSpectrometer: Loading ATSpectrograph DLL and probing devices...");
             if ~libisloaded(libAlias)
                 [~, ~] = loadlibrary(dllPath, headerPath, 'alias', char(libAlias));
-                %[notfoundSymbols, loadWarnings] = loadlibrary(dllPath, headerPath, 'alias', char(libAlias));
-                % if ~isempty(loadWarnings)
-                %     warningLines = strtrim(cellstr(loadWarnings));
-                %     warning("instrument_AndorSpectrometer:SpectrographLoadWarning", ...
-                %         "loadlibrary emitted warnings:\n%s", strjoin(warningLines, newline));
-                % end
-                % if ~isempty(notfoundSymbols)
-                %     warning("instrument_AndorSpectrometer:SpectrographLoadMissing", ...
-                %         "loadlibrary reported unresolved symbols: %s", strjoin(cellstr(notfoundSymbols), ", "));
-                % end
             end
 
             status = calllib(libAlias, 'ATSpectrographInitialize', '');
             obj.checkSpectrographStatus(status, "ATSpectrographInitialize");
+            obj.spectrographInitialized = true;
 
             [status, deviceCount] = calllib(libAlias, 'ATSpectrographGetNumberDevices', int32(0));
             obj.checkSpectrographStatus(status, "ATSpectrographGetNumberDevices");
@@ -473,27 +586,23 @@ classdef instrument_AndorSpectrometer < instrumentInterface
             end
 
             experimentContext.print("instrument_AndorSpectrometer: Spectrograph online; reading grating and wavelength settings...");
-            obj.spectrographInitialized = false;
             obj.spectrographDevice = int32(0);
-
             obj.executeSpectrographProbe();
-            obj.spectrographInitialized = true;
         end
         
         function shutdownCamera(obj)
-            if obj.initialized
+            for cameraHandle = obj.cameraHandles
                 try
-                    if ~isempty(obj.communicationHandle)
-                        obj.communicationHandle.ShutDown();
-                    end
+                    obj.checkCCDStatus(obj.communicationHandle.SetCurrentCamera(cameraHandle), "SetCurrentCamera");
+                    obj.checkCCDStatus(obj.communicationHandle.ShutDown(), "ShutDown");
                 catch shutError
-                    warning("instrument_AndorSpectrometer:shutdown", "ShutDown raised an error: %s", shutError.message);
+                    warning("instrument_AndorSpectrometer:shutdown", "%s", shutError.message);
                 end
-                obj.communicationHandle = [];
-                obj.initialized = false;
             end
+            obj.cameraHandles = int32.empty(1, 0);
+            obj.communicationHandle = [];
         end
-        
+
         function wavelength = querySpectrographWavelength(obj)
             libAlias = instrument_AndorSpectrometer.ATSPECTROGRAPH_LIB_ALIAS;
 
@@ -517,7 +626,7 @@ classdef instrument_AndorSpectrometer < instrumentInterface
 
         function shutdownSpectrograph(obj)
             libAlias = instrument_AndorSpectrometer.ATSPECTROGRAPH_LIB_ALIAS;
-            if libisloaded(libAlias)
+            if obj.spectrographInitialized && libisloaded(libAlias)
                 try
                     status = calllib(libAlias, 'ATSpectrographClose');
                     statusStr = char(status);
@@ -549,8 +658,8 @@ classdef instrument_AndorSpectrometer < instrumentInterface
             end
         end
 
-        function dllPath = getSpectrographDllPath(~)
-            dllPath = fullfile(matlabroot, "ATSpectrograph", "x64", "atspectrograph.dll");
+        function dllPath = getSpectrographDllPath(obj)
+            dllPath = fullfile(fileparts(which(class(obj))), "dlls", "atspectrograph.dll");
         end
 
         function checkSpectrographStatus(~, statusCharArray, actionName)
@@ -801,15 +910,6 @@ classdef instrument_AndorSpectrometer < instrumentInterface
             end
             actionName = string(actionName);
             if statusCode == obj.DRV_SUCCESS
-                return;
-            end
-            
-            if statusCode == obj.DRV_NOT_AVAILABLE
-                if actionName == "Initialize"
-                    error("instrument_AndorSpectrometer:CCDError", ...
-                        "CCD Error: Initialize failed with DRV_NOT_AVAILABLE (20992). Close SOLIS before using this driver in MATLAB.");
-                end
-                experimentContext.print("instrument_AndorSpectrometer: CCD Warning: %s returned DRV_NOT_AVAILABLE (20992). This feature is not supported by the current camera configuration.", char(actionName));
                 return;
             end
             

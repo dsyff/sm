@@ -1038,7 +1038,7 @@ if CS165CU_Use
 end
 
 if Andor_Use
-    recipe.addInstrument("handle_AndorSpectrometer", "instrument_AndorSpectrometer", "AndorSpectrometer", "AndorSpectrometer");
+    recipe.addInstrument("handle_AndorSpectrometer", "instrument_AndorSpectrometer", "AndorSpectrometer", "AndorSpectrometer", cameraSerialNumber = 32294);
     recipe.addStatement("AndorSpectrometer", "handle_AndorSpectrometer.requireSetCheck = true;");
     recipe.addStatement("AndorSpectrometer", "handle_AndorSpectrometer.minTimeBetweenAcquisitions_s = 300;");
     recipe.addStatement("AndorSpectrometer", "rack.batchGetTimeout = minutes(10);");
@@ -1051,8 +1051,51 @@ if Andor_Use
     recipe.addChannel("AndorSpectrometer", "counts_single", "CCD_counts_1x");
     recipe.addChannel("AndorSpectrometer", "counts_double", "CCD_counts_2x");
     recipe.addChannel("AndorSpectrometer", "counts_triple", "CCD_counts_3x");
+    recipe.addChannel("AndorSpectrometer", "camera_serial", "CCD_camera_serial");
+    recipe.addChannel("AndorSpectrometer", "camera_output_port", "CCD_output_port");
     recipe.addStatement("AndorSpectrometer", "handle_AndorSpectrometer.currentGratingInfo();");
 end
+% Andor commands AFTER smready(recipe), with the default multi-process engine:
+%   smset("CCD_camera_serial", 32294);  % InGaAs; 29398 selects Newton
+%   smget("CCD_camera_serial")
+% Kymera in optical room 1 has Newton on physical port 1 and InGaAs on physical port 2.
+%   smset("CCD_output_port", 0);        % 0 = direct, 1 = side; use YOUR camera/port mapping
+%   smget("CCD_output_port")            % The Kymera cannot identify the camera on a port.
+% Set BOTH selectors before acquisition. Switching camera preserves its exposure
+% and temperature target, resets pixel_index to 1, and refreshes wavelength geometry.
+% Startup and camera switching do not set temperature or turn cooling on/off.
+% With requireSetCheck=true, setting temperature waits for the measured value.
+% For a long cooldown, choose a suitable timeout before setting the target:
+%   smset("AndorSpectrometer", "setTimeout", minutes(30));
+%   target_C = -60;                    % EXAMPLE ONLY: choose for the model and cooling setup
+%   smset("CCD_T_C", target_C);         % sets target AND enables cooling on the selected camera
+%   smget("CCD_T_C")                   % measured temperature, not the target
+%   smset("exposure", 0.1);            % seconds, selected camera only
+%   smget("exposure")
+% Channels are numeric get/set controls. Dimensions/identity are read-only
+% properties (not channels); smget forwards these requests to the engine worker:
+%   smget("AndorSpectrometer", "xPixels")
+%   smget("AndorSpectrometer", "yPixels")
+%   smget("AndorSpectrometer", "pixelSizeX")   % micrometres
+%   smget("AndorSpectrometer", "pixelSizeY")
+%   smget("AndorSpectrometer", "bitDepth")
+%   smget("AndorSpectrometer", "cameraSerialNumber")
+%   smget("AndorSpectrometer", "cameraName")
+%   smget("AndorSpectrometer", "availableCameras")
+%   smget("AndorSpectrometer", "temperatureRange_C") % SDK range, NOT air-cooling capability
+%   smget("AndorSpectrometer")          % lists all public properties
+% One function call prints the camera identity, geometry, exposure, temperature,
+% cooler status, port and applied readout settings through worker-safe logging:
+%   smeval("handle_AndorSpectrometer.cameraInfo();")
+% To return ordinary MATLAB data to the client instead of printing:
+%   global engine
+%   info = engine.evalOnEngine("handle_AndorSpectrometer.cameraInfo()");
+%   info.serialNumber; info.name; info.xPixels; info.yPixels
+%   gratings = engine.evalOnEngine("handle_AndorSpectrometer.currentGratingInfo()");
+%   image = engine.evalOnEngine("handle_AndorSpectrometer.acquireImage()"); % supported cameras only
+% A NaN commanded temperature means this instance has not set that camera's target.
+% Readout mode/gain/speed fields describe settings applied by this class; direct
+% SDK changes through communicationHandle are outside this bookkeeping.
 
 if attoDRY2100_Use
     recipe.addInstrument("handle_attoDRY2100", "instrument_attoDRY2100", "attoDRY2100", attoDRY2100_Address);
