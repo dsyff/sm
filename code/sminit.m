@@ -70,7 +70,7 @@ for i = 1:numel(codeEntries)
     end
 end
 
-% Check MATLAB/engine prerequisites. smready checks the selected instruments separately.
+% Check MATLAB/engine prerequisites. smready checks the selected recipe's SDKs.
 smcheckdependencies("core", throwOnMissing=true, verbose=false);
 
 % Clean up existing engine to release resources

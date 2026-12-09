@@ -12,7 +12,7 @@
 - For rack-script migration to recipe, see `docs/INSTRUMENT_SETUP_GUIDE.txt` ("RACK SCRIPT -> RECIPE SCRIPT MIGRATION")
 - Use `smgui_small` to edit and run one scan; use `sm` for the scans library and turbo queue
 - Use `smget("channel")` and `smset("channel", value)` for quick channel access
-- Run `smcheckdependencies` after `sminit` for the toolbox, support-package and runtime report. Setup automatically checks core requirements and the instruments selected in a recipe; see `docs/INSTRUMENT_DEPENDENCIES.md`.
+- Run `smcheckdependencies` after `sminit` for a full toolbox/SDK report. Setup automatically checks core requirements and the instruments selected in a recipe; see `docs/INSTRUMENT_DEPENDENCIES.md`.
 - Use `smget("instrument", "property")` and `smset("instrument", "property", value)` for screened public-property access on the engine rack
 - For the Montana strain setup, run `smstrainwarmup()` after stopping scans: it zeros the strain controls, starts warmup, waits up to 6 hours for `Ready`, then starts pump down with 3 nitrogen purges and no bakeout. It returns when pump down starts.
 - Use `smplot('filename.mat')` to recreate plots
@@ -74,7 +74,7 @@ recipe.slack_notification_account_email = ["you@example.com", "colleague@example
 ## 📘 CANONICAL GUIDES
 - `docs/BREAKOUT_BOX.md` (4×8 relay-matrix firmware, USB driver and eight-contact anisotropy scan)
 - `docs/INSTRUMENT_SETUP_GUIDE.txt` (setup workflow, rack usage)
-- `docs/INSTRUMENT_DEPENDENCIES.md` (MATLAB requirements, hardware support packages and vendor runtimes)
+- `docs/INSTRUMENT_DEPENDENCIES.md` (local SDK bundles, remaining drivers/services, and Andor camera selection)
 - `docs/INSTRUMENT_CREATION_GUIDE.txt` (instrument authoring best practices)
 - `docs/SDG2042X_WAVEFORM_GENERATORS.md` (72-tone DDS, native pure sine, protected master resync, CSV loading, and unchanged TrueARB)
 - `docs/ARBITRARY_ARRAY_SWEEPS.md` (write-only index mapped to configurable arbitrary values and destination channel)

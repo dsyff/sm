@@ -118,6 +118,40 @@ if any(sourceClasses == "instrument_AndorSpectrometer")
     addCheck("Selected C compiler", states(1 + ~isempty(compiler)), "instrument_AndorSpectrometer", detail);
 end
 
+% Required entry files and the selected local runtime bundles, not OS drivers.
+for k = 1:numel(sourceClasses)
+    if strlength(classPaths(k)) == 0, continue; end
+    instDir = fileparts(classPaths(k));
+    files = strings(0, 1);
+    switch sourceClasses(k)
+        case "instrument_AndorSpectrometer"
+            files = ["atspectrograph.h", "dlls/ATMCD64CS.dll", "dlls/atmcd64d.dll", ...
+                "dlls/atspectrograph.dll", "dlls/libusb0.dll", "dlls/ftd2xx.dll"];
+        case {"instrument_OptiCool", "instrument_MPMS3"}
+            files = "QDInstrument.dll";
+        case "instrument_K10CR1"
+            files = "dlls/" + ["Thorlabs.MotionControl.DeviceManagerCLI.dll", ...
+                "Thorlabs.MotionControl.IntegratedStepperMotorsCLI.dll", "Thorlabs.MotionControl.GenericMotorCLI.dll", ...
+                "Thorlabs.MotionControl.DeviceManager.dll", "Thorlabs.MotionControl.IntegratedStepperMotors.dll", ...
+                "Thorlabs.MotionControl.PrivateInternal.dll", "Thorlabs.MotionControl.Tools.Common.dll", ...
+                "Thorlabs.MotionControl.Tools.Logging.dll", "Thorlabs.MotionControl.Tools.WPF.dll", ...
+                "ftd2xx.dll", "ThorlabsDefaultSettings.xml"];
+        case "instrument_CS165MU"
+            files = "dlls/" + ["Thorlabs.TSI.TLCamera.dll", "Thorlabs.TSI.TLCameraInterfaces.dll", ...
+                "Thorlabs.TSI.ImageDataInterfaces.dll", "Thorlabs.TSI.ColorInterfaces.dll", ...
+                "Thorlabs.TSI.PolarizationInterfaces.dll", "thorlabs_tsi_camera_sdk.dll", ...
+                "thorlabs_tsi_camera_sdk1_cli.dll", "thorlabs_tsi_core_cli.dll", "thorlabs_tsi_zelux_camera_device.dll"];
+        case "instrument_MFLI"
+            files = ["private/ziDAQ.mexw64", "private/ziCreateAPISession.m"];
+    end
+    if ~isempty(files)
+        missingFiles = files(~isfile(fullfile(instDir, files)));
+        detail = "Entry files present in " + instDir + "; binary loading and device connectivity are not tested.";
+        if ~isempty(missingFiles), detail = "Restore matching vendor files in " + instDir + ": " + join(missingFiles, ", "); end
+        addCheck(sourceClasses(k) + " SDK files", states(1 + isempty(missingFiles)), sourceClasses(k), detail);
+    end
+end
+
 if any(sourceClasses == "instrument_OptiCool")
     comRegistered = netOK && ~isempty(System.Type.GetTypeFromProgID("QD.MULTIVU.OPTICOOL.1", false));
     detail = "QD.MULTIVU.OPTICOOL.1 is registered; the server was not launched or contacted. Run OptiCool MultiVu before connecting.";

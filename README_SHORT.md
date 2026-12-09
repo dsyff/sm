@@ -18,7 +18,7 @@ Quick start:
 
 Setup checks MATLAB/engine requirements in `sminit` and selected instrument
 dependencies in `smready(recipe)`. Run `smcheckdependencies` after `sminit` for
-the toolbox, support-package and runtime report, including installation guidance.
+the full toolbox, support-package and SDK report, including installation guidance.
 
 Key concepts:
 - Arbitrary setpoint lists: use the write-only `index` of `virtualInstrument_array`; scan 1..N with N points. See [array sweeps](docs/ARBITRARY_ARRAY_SWEEPS.md).
