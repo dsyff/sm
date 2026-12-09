@@ -124,12 +124,13 @@ classdef instrument_K10CR1 < instrumentInterface
             end
 
             try
-                basePath = "C:\Program Files\Thorlabs\Kinesis\";
-                NET.addAssembly(basePath + "Thorlabs.MotionControl.DeviceManagerCLI.dll");
-                NET.addAssembly(basePath + "Thorlabs.MotionControl.IntegratedStepperMotorsCLI.dll");
+                dllDir = fullfile(fileparts(which("instrument_K10CR1")), "dlls");
+                setenv("PATH", dllDir + ";" + string(getenv("PATH")));
+                NET.addAssembly(fullfile(dllDir, "Thorlabs.MotionControl.DeviceManagerCLI.dll"));
+                NET.addAssembly(fullfile(dllDir, "Thorlabs.MotionControl.IntegratedStepperMotorsCLI.dll"));
                 assembliesLoaded = true;
             catch assemblyError
-                error("instrument_K10CR1:AssemblyLoad", "Failed to load Thorlabs Kinesis assemblies from the default installation: %s", assemblyError.message);
+                error("instrument_K10CR1:AssemblyLoad", "Failed to load the instrument-local Kinesis runtime from %s: %s", dllDir, assemblyError.message);
             end
         end
 
