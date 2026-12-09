@@ -1,6 +1,6 @@
-function saveFinal_(~, filename, scanForSave, data, figHandle, pptEnabled, pptFile)
+function [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, figHandle, pptEnabled, pptFile)
     arguments
-        ~
+        obj
         filename (1, 1) string {mustBeNonzeroLengthText}
         scanForSave (1, 1) struct
         data (1, :) cell
@@ -8,6 +8,7 @@ function saveFinal_(~, filename, scanForSave, data, figHandle, pptEnabled, pptFi
         pptEnabled (1, 1) logical
         pptFile (1, 1) string
     end
+    pngSaved = false;
     closeDialogShown = false;
     if ~isempty(figHandle) && ishandle(figHandle)
         set(figHandle, "CloseRequestFcn", @onCloseWhileSaving);
@@ -42,6 +43,53 @@ function saveFinal_(~, filename, scanForSave, data, figHandle, pptEnabled, pptFi
     if isempty(figHandle) || ~ishandle(figHandle)
         return;
     end
+    if ~isappdata(figHandle, "smSceneFailed")
+        drawnow;
+    end
+    rebuild = isappdata(figHandle, "smSceneFailed");
+    if ~rebuild
+        try
+            % Keep completed figures and FIG exports usable as ordinary MATLAB lines.
+            traces = findall(figHandle, "Type", "animatedline", "Tag", "smScanTrace");
+            for trace = reshape(traces, 1, [])
+                x = getappdata(trace, "smSweepX");
+                [~, acquired] = getpoints(trace);
+                y = nan(size(x));
+                y(1:numel(acquired)) = acquired;
+                line(trace.Parent, x, y, "Color", trace.Color, "LineStyle", trace.LineStyle, ...
+                    "LineWidth", trace.LineWidth, "Marker", trace.Marker, "MarkerSize", trace.MarkerSize, ...
+                    "MarkerEdgeColor", trace.MarkerEdgeColor, "MarkerFaceColor", trace.MarkerFaceColor, ...
+                    "DisplayName", trace.DisplayName, "Visible", trace.Visible);
+                delete(trace);
+            end
+            drawnow;
+            rebuild = isappdata(figHandle, "smSceneFailed");
+        catch ME
+            experimentContext.print("Rebuilding the final plot from %s (%s).", filename, ME.message);
+            rebuild = true;
+        end
+    end
+    if rebuild
+        % Data is on disk. Rebuild once on a fresh canvas, including partial scans.
+        try
+            figNum = figHandle.Number;
+            delete(figHandle);
+            figHandle = figure(figNum);
+            obj.activeScanFigure = figHandle;
+            set(figHandle, "HandleVisibility", "on", "CloseRequestFcn", @onCloseWhileSaving);
+            measurementEngine.watchScanFigure_(figHandle, "Final plot unavailable. The scan MAT file is saved.");
+            smplot(filename, "figure", figNum);
+            drawnow;
+        catch ME
+            experimentContext.print("Could not rebuild the final plot for %s: %s", filename, ME.message);
+            if isgraphics(figHandle, "figure"), delete(figHandle); end
+            return;
+        end
+        if isappdata(figHandle, "smSceneFailed")
+            delete(figHandle);
+            return;
+        end
+    end
 
     [figpath, figname] = fileparts(filename);
     if isempty(figname)
@@ -52,11 +100,10 @@ function saveFinal_(~, filename, scanForSave, data, figHandle, pptEnabled, pptFi
         figstring = fullfile(figpath, figname);
     end
 
-    exportFig = figHandle;
-    useExportCopy = false;
     try
-        exportFig = figure(Visible = "off");
-        useExportCopy = true;
+        exportFig = figure(Visible = "off", WindowStyle = "normal");
+        exportCleanup = onCleanup(@() delete(exportFig));
+        measurementEngine.watchScanFigure_(exportFig, "Figure export unavailable. The scan MAT file is saved.");
         copyobj(figHandle.Children, exportFig);
         try
             exportFig.Colormap = figHandle.Colormap;
@@ -79,16 +126,17 @@ function saveFinal_(~, filename, scanForSave, data, figHandle, pptEnabled, pptFi
         catch
         end
     catch
-        if useExportCopy && ~isempty(exportFig) && ishandle(exportFig)
-            delete(exportFig);
-        end
+        clear exportCleanup
         exportFig = figHandle;
-        useExportCopy = false;
     end
 
     pngFile = sprintf("%s.png", figstring);
-    png_saved = true;
     forcePptSlideWidth = false;
+    drawnow;
+    if isappdata(exportFig, "smSceneFailed")
+        restoreCloseCallback_(figHandle);
+        return;
+    end
     try
         if ~isMATLABReleaseOlderThan("R2025a") && pptEnabled
             % Export at a fixed pixel size for PPT. Width is fixed; height is
@@ -112,8 +160,13 @@ function saveFinal_(~, filename, scanForSave, data, figHandle, pptEnabled, pptFi
         else
             exportgraphics(exportFig, pngFile, Resolution = 300, Padding = "tight");
         end
+        drawnow;
+        pngSaved = ~isappdata(exportFig, "smSceneFailed") && isfile(pngFile);
     catch
-        png_saved = false;
+    end
+    if isappdata(exportFig, "smSceneFailed")
+        restoreCloseCallback_(figHandle);
+        return;
     end
 
     % Save PowerPoint if enabled
@@ -122,7 +175,7 @@ function saveFinal_(~, filename, scanForSave, data, figHandle, pptEnabled, pptFi
             pptFile = string(pptFile);
             if strlength(pptFile) == 0
                 % no file
-            elseif ~png_saved
+            elseif ~pngSaved
                 % no png
             else
                 text_data = struct();
@@ -194,9 +247,7 @@ function saveFinal_(~, filename, scanForSave, data, figHandle, pptEnabled, pptFi
     end
     clear restoreVisible
 
-    if useExportCopy && ~isempty(exportFig) && ishandle(exportFig)
-        delete(exportFig);
-    end
+    clear exportCleanup
 
     restoreCloseCallback_(figHandle);
 

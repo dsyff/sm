@@ -71,6 +71,7 @@ classdef measurementEngine < handle
         scanStopMessage (1, 1) string = ""
         activeRunRequestId (1, 1) string = ""
         secondaryStopForwardedRunId (1, 1) string = ""
+        activeScanFigure = []
     end
 
     methods (Static)
@@ -529,10 +530,10 @@ classdef measurementEngine < handle
                 error("measurementEngine:InvalidScan", "scan must be a struct or measurementScan.");
             end
 
+            runCleanup = onCleanup(@() obj.releaseRun_());
             obj.isScanInProgress = true;
             obj.scanStopRequested = false;
             obj.scanStopMessage = "";
-            try
             obj.activeRunMode = mode;
             obj.activeRunPhase = "startup";
             scanObj.constsPrepared = false;
@@ -580,9 +581,9 @@ classdef measurementEngine < handle
             obj.logClient_("run() target file=" + filename);
 
             if obj.constructionMode == "rack"
-                [dataOut, scanForSave] = obj.runLocal_(scanObj, filename);
+                [dataOut, scanForSave, pngSaved] = obj.runLocal_(scanObj, filename);
             else
-                [dataOut, scanForSave] = obj.runOnWorker_(scanObj, filename, mode);
+                [dataOut, scanForSave, pngSaved] = obj.runOnWorker_(scanObj, filename, mode);
             end
 
             if autoRun
@@ -601,7 +602,7 @@ classdef measurementEngine < handle
             else
                 runMetadata.pngFile = fullfile(runPath, runBase + ".png");
             end
-            runMetadata.pngSaved = isfile(runMetadata.pngFile);
+            runMetadata.pngSaved = pngSaved;
             if isfield(scanForSave, "duration") && isduration(scanForSave.duration)
                 runMetadata.duration = scanForSave.duration;
             end
@@ -612,19 +613,6 @@ classdef measurementEngine < handle
                 runMetadata.stopRequested = logical(scanForSave.stopRequested);
                 runMetadata.stopMessage = string(scanForSave.stopMessage);
             end
-            catch ME
-                obj.isScanInProgress = false;
-                obj.scanStopRequested = false;
-                obj.scanStopMessage = "";
-                obj.activeRunPhase = "idle";
-                obj.activeRunMode = "";
-                rethrow(ME);
-            end
-            obj.isScanInProgress = false;
-            obj.scanStopRequested = false;
-            obj.scanStopMessage = "";
-            obj.activeRunPhase = "idle";
-            obj.activeRunMode = "";
         end
 
         function accepted = requestScanStop(obj, message)
@@ -634,15 +622,16 @@ classdef measurementEngine < handle
             end
 
             accepted = obj.isScanInProgress && any(obj.activeRunPhase == ["startup", "acquiring"]);
-            if ~accepted
+            if ~accepted || obj.scanStopRequested
                 return;
             end
-            if strlength(obj.scanStopMessage) == 0
-                obj.scanStopMessage = message;
-            end
+            obj.scanStopMessage = message;
             obj.scanStopRequested = true;
             if obj.constructionMode == "rack"
                 experimentContext.requestScanStop(obj.scanStopMessage);
+            elseif strlength(obj.activeRunRequestId) > 0
+                obj.safeSendScanControl_(struct("type", "stop", "requestId", obj.activeRunRequestId, ...
+                    "message", message));
             end
         end
 
@@ -664,6 +653,42 @@ classdef measurementEngine < handle
     end
 
     methods (Access = private)
+        function releaseRun_(obj)
+            % Ctrl+C can unwind past catch blocks while the worker is waiting for an ACK.
+            if strlength(obj.activeRunRequestId) > 0
+                try
+                    obj.safeSendScanControl_(struct("type", "stop", "requestId", obj.activeRunRequestId, ...
+                        "message", "Scan interrupted on the MATLAB client.", "abort", true));
+                catch ME
+                    experimentContext.print("Could not send the interrupt to the scan worker: %s", ME.message);
+                end
+            end
+            obj.activeRunRequestId = "";
+            obj.secondaryStopForwardedRunId = "";
+            if obj.constructionMode == "rack"
+                experimentContext.setScanStopHandler([]);
+            end
+            fig = obj.activeScanFigure;
+            if isgraphics(fig, "figure")
+                try
+                    if isappdata(fig, "smSceneFailed")
+                        delete(fig);
+                    else
+                        set(fig, HandleVisibility="on", CloseRequestFcn="closereq");
+                        measurementEngine.watchScanFigure_(fig, "");
+                    end
+                catch ME
+                    experimentContext.print("Could not release the scan figure: %s", ME.message);
+                end
+            end
+            obj.activeScanFigure = [];
+            obj.isScanInProgress = false;
+            obj.scanStopRequested = false;
+            obj.scanStopMessage = "";
+            obj.activeRunPhase = "idle";
+            obj.activeRunMode = "";
+        end
+
         function values = rackGetInternal_(obj, channelNames)
             channelNames = channelNames(:);
             if obj.constructionMode == "rack"
@@ -1076,7 +1101,7 @@ classdef measurementEngine < handle
                 error("measurementEngine:InvalidTimeout", "waitForEngineReply_ timeout must be a finite, positive duration.");
             end
             startTime = datetime("now");
-            runScopedTypes = ["safePoint", "turboDirty", "scanStopRequested", "runDone"];
+            runScopedTypes = ["safePoint", "sweepReset", "turboDirty", "scanStopRequested", "runDone"];
             while true
                 if ~isempty(obj.engineToClientBacklog)
                     for i = numel(obj.engineToClientBacklog):-1:1
@@ -1237,7 +1262,7 @@ classdef measurementEngine < handle
             end
         end
 
-        function [dataOut, scanForSave] = runLocal_(obj, scanObj, filename)
+        function [dataOut, scanForSave, pngSaved] = runLocal_(obj, scanObj, filename)
             rack = obj.rackLocal;
             if isempty(rack)
                 error("measurementEngine:MissingRack", "Local rack is not available.");
@@ -1258,13 +1283,13 @@ classdef measurementEngine < handle
                     "CloseRequestFcn", @(src, event) obj.onCloseDuringFinalization_(src, event));
             end
             scanForSave = obj.applyFinishActionsAfterRun_(scanForSave, runError);
-            obj.saveFinal_(filename, scanForSave, dataOut, figHandle, pptEnabled, string(pptFile));
+            [figHandle, pngSaved] = obj.saveFinal_(filename, scanForSave, dataOut, figHandle, pptEnabled, string(pptFile));
             if pendingClose && ~isempty(figHandle) && ishandle(figHandle)
                 delete(figHandle);
             end
         end
 
-        function [dataOut, scanForSave] = runOnWorker_(obj, scanObj, filename, mode)
+        function [dataOut, scanForSave, pngSaved] = runOnWorker_(obj, scanObj, filename, mode)
             arguments
                 obj
                 scanObj (1, 1) measurementScan
@@ -1288,7 +1313,7 @@ classdef measurementEngine < handle
                     "CloseRequestFcn", @(src, event) obj.onCloseDuringFinalization_(src, event));
             end
             scanForSave = obj.applyFinishActionsAfterRun_(scanForSave, runError);
-            obj.saveFinal_(filename, scanForSave, dataOut, figHandle, pptEnabled, string(pptFile));
+            [figHandle, pngSaved] = obj.saveFinal_(filename, scanForSave, dataOut, figHandle, pptEnabled, string(pptFile));
             if pendingClose && ~isempty(figHandle) && ishandle(figHandle)
                 delete(figHandle);
             end
@@ -1304,7 +1329,6 @@ classdef measurementEngine < handle
             [figHandle, plotState] = obj.initLiveFigure_(scanObj, scanForSave);
 
             pendingClose = false;
-            lastCount = ones(1, plotState.nloops);
             set(figHandle, "CloseRequestFcn", @onClose);
 
             function onClose(~, ~)
@@ -1325,19 +1349,25 @@ classdef measurementEngine < handle
             end
 
             function onRead(loopIdx, count, newdata, meta)
+                if isappdata(figHandle, "smSceneFailed")
+                    drawnow limitrate;
+                    return;
+                end
                 if ~isempty(scanObj.disp)
                     plotValues = nan(numel(scanObj.disp), 1);
                     for k = 1:numel(scanObj.disp)
-                        dc = scanObj.disp(k).channel;
-                        if meta.dataloop(dc) ~= loopIdx
-                            continue;
+                        if meta.plotXLoop(k) == loopIdx
+                            plotValues(k) = newdata(meta.plotLocalIdx(k));
                         end
-                        localIdx = dc - meta.offset0(loopIdx);
-                        plotValues(k) = newdata(localIdx);
                     end
-                    [plotState, lastCount] = obj.applySafePlotUpdate_(plotState, lastCount, loopIdx, count, plotValues);
+                    plotState = obj.applySafePlotUpdate_(plotState, loopIdx, count, plotValues);
                 end
                 drawnow;
+            end
+
+            function onReset(displays)
+                plotState = measurementEngine.resetSweepPlots_(plotState, displays);
+                drawnow limitrate;
             end
 
             function onScanStopRequested(message)
@@ -1366,7 +1396,8 @@ classdef measurementEngine < handle
                 scanObj = obj.prepareScanConstants_(scanObj);
                 scanForSave.consts = scanObj.consts;
                 obj.activeRunPhase = "acquiring";
-                [dataOut, stopped] = measurementEngine.runScanCore_(rack, scanObj, @onRead, figHandle, duration.empty, [], @onTemp, [], @() ~obj.scanStopRequested);
+                [dataOut, stopped] = measurementEngine.runScanCore_(rack, scanObj, @onRead, figHandle, ...
+                    duration.empty, [], @onTemp, [], @() ~obj.scanStopRequested, @onReset);
                 if stopped && ~scanForSave.stopRequested
                     stopMessage = obj.scanStopMessage;
                     if strlength(stopMessage) == 0
@@ -1405,10 +1436,13 @@ classdef measurementEngine < handle
             end
 
             figHandle = findall(groot, "Type", "figure", "Number", figNum);
+            if ~isempty(figHandle) && isappdata(figHandle(1), "smSceneFailed")
+                delete(figHandle(1));
+                figHandle = [];
+            end
             if ~isempty(figHandle)
                 figHandle = figHandle(1);
                 set(figHandle, "HandleVisibility", "off", "CloseRequestFcn", "");
-                clf(figHandle);
             else
                 defaultCloseRequestFcn = get(groot, "DefaultFigureCloseRequestFcn");
                 defaultHandleVisibility = get(groot, "DefaultFigureHandleVisibility");
@@ -1424,6 +1458,9 @@ classdef measurementEngine < handle
                 catch
                 end
             end
+            obj.activeScanFigure = figHandle;
+            measurementEngine.watchScanFigure_(figHandle, "Live plot paused. Data collection and scan controls remain available.");
+            clf(figHandle);
             set(figHandle, "CurrentCharacter", char(0));
             set(figHandle, "HandleVisibility", "on");
             figure(figHandle);
@@ -1456,51 +1493,47 @@ classdef measurementEngine < handle
             plotState.handles = gobjects(1, numDisp);
             plotState.nloops = meta.nloops;
             plotState.npoints = meta.npoints;
-            plotState.xLoop = zeros(1, numDisp);
-            plotState.yLoop = zeros(1, numDisp);
-            plotState.oneDData = cell(1, numDisp);
+            plotState.xLoop = meta.plotXLoop;
+            plotState.yLoop = meta.plotYLoop;
+            plotState.lineLength = zeros(1, numDisp);
             plotState.twoDData = cell(1, numDisp);
 
             for k = 1:numDisp
-                subplot(sbpl(1), sbpl(2), k, "Parent", figHandle);
+                ax = subplot(sbpl(1), sbpl(2), k, "Parent", figHandle);
 
                 dc = dispEntries(k).channel;
-                dim = dispEntries(k).dim;
-                assert(dc >= 1 && dc <= numel(meta.dataloop), "measurementEngine:InvalidDispChannel", "Invalid disp channel index %d.", dc);
-                xLoop = meta.dataloop(dc);
-                plotState.xLoop(k) = xLoop;
+                xLoop = meta.plotXLoop(k);
+                yLoop = meta.plotYLoop(k);
 
-                isTwoDPlot = dim == 2 && xLoop < meta.nloops;
+                isTwoDPlot = yLoop > 0;
                 if isTwoDPlot
-                    yLoop = xLoop + 1;
-                    plotState.yLoop(k) = yLoop;
-
                     [xAxis, xLabel] = measurementEngine.buildLoopAxis_(scanObj, xLoop);
                     [yAxis, yLabel] = measurementEngine.buildLoopAxis_(scanObj, yLoop);
                     z0 = nan(numel(yAxis), numel(xAxis));
                     plotState.twoDData{k} = z0;
-                    plotState.handles(k) = imagesc(xAxis, yAxis, z0);
-                    set(gca, "YDir", "normal");
-                    colorbar;
-                    xlabel(strrep(xLabel, "_", "\_"));
-                    ylabel(strrep(yLabel, "_", "\_"));
+                    plotState.handles(k) = imagesc(ax, xAxis, yAxis, z0);
+                    set(ax, "YDir", "normal");
+                    colorbar(ax);
+                    xlabel(ax, strrep(xLabel, "_", "\_"));
+                    ylabel(ax, strrep(yLabel, "_", "\_"));
                 else
                     [xAxis, xLabel] = measurementEngine.buildLoopAxis_(scanObj, xLoop);
-                    y0 = nan(1, numel(xAxis));
-                    plotState.oneDData{k} = y0;
-                    plotState.handles(k) = plot(xAxis, y0);
-                    xlim(measurementEngine.computeAxisLimits_(xAxis));
-                    xlabel(strrep(xLabel, "_", "\_"));
+                    trace = animatedline(ax, "MaximumNumPoints", numel(xAxis), ...
+                        "Color", ax.ColorOrder(1, :), "Tag", "smScanTrace");
+                    setappdata(trace, "smSweepX", xAxis);
+                    plotState.handles(k) = trace;
+                    xlim(ax, measurementEngine.computeAxisLimits_(xAxis));
+                    xlabel(ax, strrep(xLabel, "_", "\_"));
                 end
 
                 if dc >= 1 && dc <= numel(scanObj.flatScalarGetNames)
                     chName = scanObj.flatScalarGetNames(dc);
-                    title(strrep(chName, "_", "\_"));
+                    title(ax, strrep(chName, "_", "\_"));
                     if ~isTwoDPlot
-                        ylabel(strrep(chName, "_", "\_"));
+                        ylabel(ax, strrep(chName, "_", "\_"));
                     end
                 end
-                applyCompactTickFormat(gca);
+                applyCompactTickFormat(ax);
             end
 
             % Ensure the empty plots render before the first data update.
@@ -1516,17 +1549,15 @@ classdef measurementEngine < handle
             end
         end
 
-        function [plotState, lastCount] = applySafePlotUpdate_(~, plotState, lastCount, loopIdx, count, plotValues)
+        function plotState = applySafePlotUpdate_(~, plotState, loopIdx, count, plotValues)
             arguments
                 ~
                 plotState (1, 1) struct
-                lastCount (1, :) double
                 loopIdx (1, 1) double {mustBePositive, mustBeInteger}
                 count (1, :) double {mustBePositive, mustBeInteger}
                 plotValues (:, 1) double
             end
-            if isempty(plotState.disp)
-                lastCount = count;
+            if isempty(plotState.disp) || isappdata(plotState.figHandle, "smSceneFailed")
                 return;
             end
 
@@ -1535,72 +1566,61 @@ classdef measurementEngine < handle
                 error("measurementEngine:InvalidCount", "Expected count length %d, got %d.", nloops, numel(count));
             end
 
-            outerChanged = count ~= lastCount;
-
-            for k = 1:numel(plotState.disp)
-                dim = plotState.disp(k).dim;
-                xLoop = plotState.xLoop(k);
-
-                if dim == 2 && plotState.yLoop(k) > 0
+            for k = find(plotState.xLoop == loopIdx)
+                if plotState.yLoop(k) > 0
                     yLoop = plotState.yLoop(k);
-
-                    if yLoop < nloops && any(outerChanged(yLoop+1:end))
-                        plotState.twoDData{k}(:) = NaN;
-                        set(plotState.handles(k), "CData", plotState.twoDData{k});
-                    end
-
-                    if loopIdx == xLoop && k <= numel(plotValues) && ~isnan(plotValues(k))
+                    if ~isnan(plotValues(k))
                         z = plotState.twoDData{k};
-                        z(count(yLoop), count(xLoop)) = plotValues(k);
+                        z(count(yLoop), count(loopIdx)) = plotValues(k);
                         plotState.twoDData{k} = z;
-                        if count(xLoop) == plotState.npoints(xLoop)
+                        if count(loopIdx) == plotState.npoints(loopIdx)
                             set(plotState.handles(k), "CData", z);
                         end
                     end
                 else
-                    if xLoop < nloops && any(outerChanged(xLoop+1:end))
-                        plotState.oneDData{k}(:) = NaN;
-                        set(plotState.handles(k), "YData", plotState.oneDData{k});
-                    end
-
-                    if loopIdx == xLoop && k <= numel(plotValues) && ~isnan(plotValues(k))
-                        y = plotState.oneDData{k};
-                        y(count(xLoop)) = plotValues(k);
-                        plotState.oneDData{k} = y;
-                        set(plotState.handles(k), "YData", y);
-                    end
-                end
-            end
-
-            lastCount = count;
-        end
-
-        function applyTurboPlotUpdate_(~, plotState, plotData)
-            arguments
-                ~
-                plotState (1, 1) struct
-                plotData (:, 1) cell
-            end
-            if isempty(plotState.disp)
-                return;
-            end
-
-            n = min(numel(plotState.disp), numel(plotData));
-            for k = 1:n
-                dim = plotState.disp(k).dim;
-                if dim == 2 && plotState.yLoop(k) > 0
-                    set(plotState.handles(k), "CData", plotData{k});
-                else
-                    y = plotData{k};
-                    set(plotState.handles(k), "YData", y(:).');
+                    plotState.lineLength(k) = measurementEngine.updateSweepLine_( ...
+                        plotState.handles(k), plotState.lineLength(k), count(loopIdx), plotValues(k));
                 end
             end
         end
 
-        saveFinal_(~, filename, scanForSave, data, figHandle, pptEnabled, pptFile)
+        [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, figHandle, pptEnabled, pptFile)
     end
 
     methods (Static, Access = private)
+        watchScanFigure_(fig, notice)
+        function plotState = resetSweepPlots_(plotState, displays)
+            if isappdata(plotState.figHandle, "smSceneFailed"), return; end
+            for k = reshape(displays, 1, [])
+                if plotState.yLoop(k) > 0
+                    plotState.twoDData{k}(:) = NaN;
+                    set(plotState.handles(k), "CData", plotState.twoDData{k});
+                else
+                    clearpoints(plotState.handles(k));
+                    plotState.lineLength(k) = 0;
+                end
+            end
+        end
+
+        function last = updateSweepLine_(trace, last, indices, values)
+            x = getappdata(trace, "smSweepX");
+            indices = reshape(indices, 1, []);
+            values = reshape(values, 1, []);
+            if isequal(indices, last + (1:numel(indices)))
+                addpoints(trace, x(indices), values);
+                last = indices(end);
+            else
+                % Outer-loop channels can be reread at the same sweep index.
+                [~, previous] = getpoints(trace);
+                last = max(last, max(indices));
+                y = nan(1, last);
+                y(1:numel(previous)) = previous;
+                y(indices) = values;
+                clearpoints(trace);
+                addpoints(trace, x(1:last), y);
+            end
+        end
+
         function id = nextRequestId_()
             % Replies are matched within an engine's queues, not across processes.
             persistent sequence
@@ -1739,6 +1759,24 @@ classdef measurementEngine < handle
             meta.offset0 = offset0;
             meta.dataloop = dataloop;
             meta.totalScalar = totalScalar;
+            meta.plotXLoop = zeros(1, numel(scanObj.disp));
+            meta.plotYLoop = zeros(size(meta.plotXLoop));
+            meta.plotLocalIdx = zeros(size(meta.plotXLoop));
+            for k = 1:numel(scanObj.disp)
+                dc = scanObj.disp(k).channel;
+                assert(dc >= 1 && dc <= totalScalar, "measurementEngine:InvalidDispChannel", "Invalid disp channel index %d.", dc);
+                xLoop = dataloop(dc);
+                meta.plotXLoop(k) = xLoop;
+                meta.plotLocalIdx(k) = dc - offset0(xLoop);
+                if scanObj.disp(k).dim == 2 && xLoop < nloops
+                    meta.plotYLoop(k) = xLoop + 1;
+                end
+            end
+            lastDisplayLoop = max(meta.plotXLoop, meta.plotYLoop);
+            meta.resetByLoop = cell(1, nloops);
+            for li = 2:nloops
+                meta.resetByLoop{li} = find(lastDisplayLoop < li);
+            end
         end
 
         function layout = computeFlatDataLayout_(scanObj)
@@ -1876,7 +1914,7 @@ classdef measurementEngine < handle
             end
         end
 
-        [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapshotInterval, onSnapshot, onTemp, logFcn, isScanInProgressFcn)
+        [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapshotInterval, onSnapshot, onTemp, logFcn, isScanInProgressFcn, onReset)
         stopped = waitWithStop_(waitDuration, figHandle, isScanInProgressFcn)
         [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, snapshotInterval, logFcn)
         [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, logFcn)

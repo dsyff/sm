@@ -31,15 +31,9 @@ function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, 
     data = measurementEngine.initializeFlatData_(layout);
 
     % Precompute display info for safePoint plot values.
-    dispEntries = scanObj.disp;
-    numDisp = numel(dispEntries);
-    dispDL = zeros(1, numDisp);  % dataloop per display channel
-    dispLI = zeros(1, numDisp);  % local index within loop get data
-    for k = 1:numDisp
-        dc = double(dispEntries(k).channel);
-        dispDL(k) = double(meta.dataloop(dc));
-        dispLI(k) = dc - double(meta.offset0(dispDL(k)));
-    end
+    numDisp = numel(scanObj.disp);
+    dispDL = meta.plotXLoop;
+    dispLI = meta.plotLocalIdx;
 
     % Set constants.
     stopped = false;
@@ -82,6 +76,10 @@ function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, 
             idx = find(count > 1, 1, "first");
             if isempty(idx), idx = nloops; end
             loopsToSet = 1:idx;
+            if ~isempty(meta.resetByLoop{idx})
+                send(engineToClient, struct("type", "sweepReset", "requestId", requestId, ...
+                    "resetDispIdx", meta.resetByLoop{idx}));
+            end
         end
 
         batchSetChans = string.empty(0, 1);

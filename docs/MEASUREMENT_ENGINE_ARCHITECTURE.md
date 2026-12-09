@@ -110,6 +110,12 @@ GUI clients request a run-scoped graceful stop through
 latches the first reason, routes through the same local or run-ID-scoped worker
 stop path described below, and is a no-op while idle or finalizing.
 
+Confirming **Stop Now** sends the stop to the active worker from the GUI callback.
+The client still accepts the final data and records the stop even if the worker
+has already queued its completion. Use **Stop Now** or **Escape** for finish
+actions and a partial final save. A MATLAB Ctrl+C can interrupt either step.
+Unwinding the client releases the worker's outstanding acknowledgement wait.
+
 The client sends a stop signal by placing `struct("type", "stop", "requestId", runId)` on the dedicated `scanControlToEngine` PDQ. The worker scan functions check for it at multiple points in the measurement loop:
 
 1. Check `scanControlToEngine.QueueLength > 0` (cheap, no blocking).
@@ -160,7 +166,11 @@ For each data point read:
    - Records `QueueLength`, polls that many messages, handles each one at a time.
    - `"ack"` — proceed to the next point.
    - `"stop"` — set stopped flag and break.
-3. Client receives `safePoint`, updates plots with `drawnow`, then sends either `ack` (continue) or `stop` (first time user requests stop).
+3. The client applies the point and sends `ack`. A confirmed stop is sent independently, including while the worker is waiting for an acknowledgment.
+
+Before settling at a new outer-loop value, the worker sends a `sweepReset` for
+displays whose line or image belongs to the previous sweep. The local rack
+performs the same reset directly.
 
 ### Turbo mode protocol
 
@@ -171,13 +181,24 @@ For each data point read:
 5. Client applies every `turboDirty` batch to its local flat data mirror and live plots, then sends `turboReady`.
 6. Worker flushes any final pending dirty batch before `runDone`; `runDone` is control-only (`ok/completed/error`) and does not carry the full data cell.
 
+Live lines append each batch at its sweep coordinates. A reread replaces the
+value at that sweep index. When any enclosing loop advances, the next display
+batch clears the affected lines and images before applying the new slice.
+This includes changes beyond a one-point loop. A batch spanning several sweeps
+keeps every data update for saving and displays only the current sweep.
+After acquisition the figure exposes ordinary MATLAB lines with the full
+sweep axis and NaNs at unmeasured points.
+
 If client-side plot or GUI processing fails, the client sends an aborting `stop`
 control. This releases any outstanding final `turboDirty` acknowledgement wait
 before the error is rethrown on the client.
 
 ### Temp saves
 
-Worker scan functions do not package full temp-save payloads. During worker scans the client maintains the authoritative save mirror from `safePoint` or `turboDirty` data fields, reshapes the flat arrays to the legacy `data` cell shapes, and writes the single temp file (`filename + "~"`) according to `scanObj.saveloop` and `scanObj.saveMinInterval`.
+Single-loop scans write the final MAT file on completion or graceful stop.
+Multi-loop scans also checkpoint to `filename + "~"` on the configured
+`saveloop`, subject to `saveMinInterval`. For worker scans the client builds
+each save from the acquired data received in `safePoint` or `turboDirty`.
 
 ## Core data structures
 
@@ -246,7 +267,10 @@ recipe.addInstrument("h", "instrument_myInst", "myInst", ..., numWorkersRequeste
 
 All inter-process links use `parallel.pool.PollableDataQueue` (PDQ) and explicit polling loops:
 
-- **Polling rule**: check `QueueLength > 0` before calling `poll(...)`.
+- Check `QueueLength > 0` before nonblocking polls. During a worker scan the
+  client uses a timed receive ending at the next 50 ms GUI update. Messages
+  wake it immediately. The former microsecond `pause` repeatedly serviced
+  MATLAB graphics even while there was no new scan data.
 - No `Destination` option.
 - Avoid listener-based `afterEach` for latency stability.
 
@@ -254,7 +278,7 @@ All inter-process links use `parallel.pool.PollableDataQueue` (PDQ) and explicit
 
 Three PDQ channels connect the client and engine worker:
 
-- `engineToClient`: worker → client, created by the client and passed to `parfeval`. Messages: `engineReady`, `rackReady`, `safePoint`, `turboDirty`, `scanStopRequested`, `runDone`, `evalDone`, `rackGetDone`, `rackSetDone`, `instrumentPropertyGetDone`, `instrumentPropertySetDone`, `rackDispDone`, `parfeval`.
+- `engineToClient`: worker → client, created by the client and passed to `parfeval`. Messages: `engineReady`, `rackReady`, `safePoint`, `sweepReset`, `turboDirty`, `scanStopRequested`, `runDone`, `evalDone`, `rackGetDone`, `rackSetDone`, `instrumentPropertyGetDone`, `instrumentPropertySetDone`, `rackDispDone`, `parfeval`.
 - `clientToEngine`: service/RPC client → worker queue, created by the worker and sent back via `engineReady`. Messages: `run`, `shutdown`, `eval`, `rackGet`, `rackSetWrite`, `rackSetCheck`, `rackSet`, `instrumentPropertyGet`, `instrumentPropertySet`, `rackDisp`, `rackEditInfo`, `rackEditPatch`, `parfevalDone`.
 - `scanControlToEngine`: scan-control client → worker queue, created by the worker and sent back via `engineReady`. Messages: `stop`, `ack`, `turboReady`.
 
@@ -376,6 +400,13 @@ If the request is **queued** (pool too small), the engine throws a clear error i
 
 ## Data saving
 
+On R2025a and newer, MATLAB can report a missing scene node asynchronously on
+a figure's web canvas. SM reports this once per affected canvas and pauses its
+live plot updates. Acquisition, the stop controls and MAT saving continue.
+After saving the MAT file, SM rebuilds an affected plot once from that file
+for display and export. If the new canvas also fails, the MAT file can be
+reopened with `smplot`. Other MATLAB warnings use their original handlers.
+
 At the end of a run:
 
 - Checked/unchecked `scan.finish` rows are set/read before final image and PPT
@@ -383,7 +414,6 @@ At the end of a run:
 - The final MAT file contains `scan` and `data`.
 - The scan timing fields (start/end/duration) are saved and included in PPT header text (when PPT is enabled).
 - The scan object is also saved to a separate `*_scan.mat`.
-- A single temp file (`filename + "~"`) is used for intermediate saves.
 
 ## Where to look in code
 

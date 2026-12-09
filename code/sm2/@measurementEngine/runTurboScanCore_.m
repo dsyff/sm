@@ -28,32 +28,10 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
 
     data = measurementEngine.initializeFlatData_(layout);
 
-    dispEntries = scanObj.disp;
-    numDisp = numel(dispEntries);
-    pXL = zeros(1, numDisp);
-    pYL = zeros(1, numDisp);
-    pRL = zeros(1, numDisp);
-    pLR = ones(1, numDisp);
-    pLI = zeros(1, numDisp);
+    pXL = meta.plotXLoop;
+    pYL = meta.plotYLoop;
+    pLI = meta.plotLocalIdx;
     pByLoop = cell(1, nloops);
-    for k = 1:numDisp
-        dc = double(dispEntries(k).channel);
-        xL = double(meta.dataloop(dc));
-        pXL(k) = xL;
-        yL = 0;
-        if double(dispEntries(k).dim) == 2 && xL < nloops
-            yL = xL + 1;
-        end
-        pYL(k) = yL;
-        rL = xL + 1;
-        if yL > 0
-            rL = yL + 1;
-        end
-        if rL <= nloops
-            pRL(k) = rL;
-        end
-        pLI(k) = dc - double(meta.offset0(xL));
-    end
     for li = 1:nloops
         pByLoop{li} = find(pXL == li);
     end
@@ -95,9 +73,7 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
     plotY = zeros(plotCap, 1);
     plotValues = zeros(plotCap, 1);
 
-    resetCap = 64;
-    resetN = 0;
-    resetDispIdx = zeros(resetCap, 1);
+    resetPending = false(numel(scanObj.disp), 1);
 
     count = ones(1, nloops);
     totpoints = prod(npoints);
@@ -111,16 +87,28 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
         pollControls();
         if stopped, break; end
 
-        if toc(lastSnapTic) >= snapInt_s
-            flushDirty(false);
-        end
-
         if ptIdx == 1
             loopsToSet = 1:nloops;
         else
             idx = find(count > 1, 1, "first");
             if isempty(idx), idx = nloops; end
             loopsToSet = 1:idx;
+            % A higher loop advanced. Only the newest slice belongs on screen.
+            displays = meta.resetByLoop{idx};
+            if ~isempty(displays)
+                resetPending(displays) = true;
+                if plotN > 0
+                    keep = find(~ismember(plotDispIdx(1:plotN), displays));
+                    plotN = numel(keep);
+                    plotDispIdx(1:plotN) = plotDispIdx(keep);
+                    plotX(1:plotN) = plotX(keep);
+                    plotY(1:plotN) = plotY(keep);
+                    plotValues(1:plotN) = plotValues(keep);
+                end
+            end
+        end
+        if toc(lastSnapTic) >= snapInt_s
+            flushDirty(false);
         end
 
         batchSetChans = string.empty(0, 1);
@@ -227,14 +215,6 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
                 end
                 appendDirty(channelIdx, linIdx, newdata(1:numel(channelIdx)), li == saveLI);
 
-                for k = 1:numDisp
-                    rL = pRL(k);
-                    if rL > 0 && count(rL) ~= pLR(k)
-                        appendReset(k);
-                        pLR(k) = count(rL);
-                    end
-                end
-
                 dIdxs = pByLoop{li};
                 for j = 1:numel(dIdxs)
                     k = dIdxs(j);
@@ -310,7 +290,7 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
         if abortRequested
             return;
         end
-        if dirtyN == 0 && plotN == 0 && resetN == 0
+        if dirtyN == 0 && plotN == 0 && ~any(resetPending)
             return;
         end
         if force
@@ -340,13 +320,13 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
             "plotX", plotX(1:plotN), ...
             "plotY", plotY(1:plotN), ...
             "plotValues", plotValues(1:plotN), ...
-            "resetDispIdx", resetDispIdx(1:resetN), ...
+            "resetDispIdx", find(resetPending), ...
             "saveLoopHit", dirtySaveLoopHit));
         updateInFlight = true;
         inFlightSeq = nextSeq;
         dirtyN = 0;
         plotN = 0;
-        resetN = 0;
+        resetPending(:) = false;
         dirtySaveLoopHit = false;
         lastSnapTic = tic;
         if enableLog && ~firstDirty
@@ -377,32 +357,6 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
         plotValues(plotN) = value;
     end
 
-    function appendReset(displayIdx)
-        if plotN > 0
-            oldPlotDispIdx = plotDispIdx(1:plotN);
-            oldPlotX = plotX(1:plotN);
-            oldPlotY = plotY(1:plotN);
-            oldPlotValues = plotValues(1:plotN);
-            keepPlot = oldPlotDispIdx ~= displayIdx;
-            keptPlotN = nnz(keepPlot);
-            plotDispIdx(1:keptPlotN) = oldPlotDispIdx(keepPlot);
-            plotX(1:keptPlotN) = oldPlotX(keepPlot);
-            plotY(1:keptPlotN) = oldPlotY(keepPlot);
-            plotValues(1:keptPlotN) = oldPlotValues(keepPlot);
-            plotN = keptPlotN;
-        end
-        if resetN > 0
-            oldResetDispIdx = resetDispIdx(1:resetN);
-            keepReset = oldResetDispIdx ~= displayIdx;
-            keptResetN = nnz(keepReset);
-            resetDispIdx(1:keptResetN) = oldResetDispIdx(keepReset);
-            resetN = keptResetN;
-        end
-        ensureResetCapacity(1);
-        resetN = resetN + 1;
-        resetDispIdx(resetN) = displayIdx;
-    end
-
     function ensureDirtyCapacity(nExtra)
         needed = dirtyN + nExtra;
         if needed <= dirtyCap
@@ -424,15 +378,6 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
         plotX(plotCap, 1) = 0;
         plotY(plotCap, 1) = 0;
         plotValues(plotCap, 1) = 0;
-    end
-
-    function ensureResetCapacity(nExtra)
-        needed = resetN + nExtra;
-        if needed <= resetCap
-            return;
-        end
-        resetCap = max(needed, resetCap * 2);
-        resetDispIdx(resetCap, 1) = 0;
     end
 
     function interruptiblePause(duration_s)

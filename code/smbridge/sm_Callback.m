@@ -619,7 +619,7 @@ end
 [~, metadata] = engine.run(scan, "", "turbo");
 stopped = isfield(metadata, "stopRequested") && logical(metadata.stopRequested);
 complete = isfield(metadata, "isComplete") && logical(metadata.isComplete);
-if complete || stopped
+if (complete || stopped) && metadata.pngSaved
     sendNotification(scanName, metadata, stopped);
 end
 end

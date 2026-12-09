@@ -19,8 +19,6 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
     end
 
     [figHandle, plotState] = obj.initLiveFigure_(scanObj, scanForSave);
-    lastCount = ones(1, plotState.nloops);
-    stopSent = false;
     pendingClose = false;
     runId = "";
     runSent = false;
@@ -41,10 +39,16 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
             return;
         end
         pendingClose = true;
-        latchClientStop("Scan stopped after a close request for the scan figure.");
+        obj.requestScanStop("Scan stopped after a close request for the scan figure.");
     end
 
-    function checkEsc()
+    function pumpUi(fullDraw)
+        if fullDraw
+            drawnow;
+        else
+            drawnow limitrate;
+        end
+        lastUiPumpTic = tic;
         if isempty(figHandle) || ~ishandle(figHandle)
             return;
         end
@@ -55,29 +59,8 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
         end
         if isequal(current_char, char(27))
             set(figHandle, "CurrentCharacter", char(0));
-            latchClientStop("Scan stopped with Escape.");
+            obj.requestScanStop("Scan stopped with Escape.");
         end
-    end
-
-    function latchClientStop(message)
-        if strlength(obj.scanStopMessage) == 0
-            obj.scanStopMessage = message;
-        end
-        if ~scanForSave.stopRequested
-            scanForSave.stopRequested = true;
-            scanForSave.stopMessage = obj.scanStopMessage;
-        end
-        obj.scanStopRequested = true;
-        sendClientStop();
-    end
-
-    function sendClientStop()
-        if stopSent || strlength(runId) == 0
-            return;
-        end
-        obj.safeSendScanControl_(struct( ...
-            "type", "stop", "requestId", runId, "message", obj.scanStopMessage));
-        stopSent = true;
     end
 
     function applyDataDirty(channelIdx, flatIdx, values)
@@ -95,23 +78,11 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
     end
 
     function applyTurboPlotDirty(msg)
-        if isempty(plotState.disp)
+        if isempty(plotState.disp) || isappdata(figHandle, "smSceneFailed")
             return;
         end
-        if isfield(msg, "resetDispIdx")
-            resetDispIdx = unique(double(msg.resetDispIdx(:))).';
-            for k = resetDispIdx
-                if k < 1 || k > numel(plotState.disp)
-                    continue;
-                end
-                if plotState.disp(k).dim == 2 && plotState.yLoop(k) > 0
-                    plotState.twoDData{k}(:) = NaN;
-                    set(plotState.handles(k), "CData", plotState.twoDData{k});
-                else
-                    plotState.oneDData{k}(:) = NaN;
-                    set(plotState.handles(k), "YData", plotState.oneDData{k});
-                end
-            end
+        if isfield(msg, "resetDispIdx") && ~isempty(msg.resetDispIdx)
+            plotState = measurementEngine.resetSweepPlots_(plotState, msg.resetDispIdx);
         end
 
         if ~isfield(msg, "plotDispIdx") || isempty(msg.plotDispIdx)
@@ -133,17 +104,16 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
                 plotState.twoDData{k} = z;
                 set(plotState.handles(k), "CData", z);
             else
-                y = plotState.oneDData{k};
-                y(plotX(mask)) = plotValues(mask);
-                plotState.oneDData{k} = y;
-                set(plotState.handles(k), "YData", y);
+                plotState.lineLength(k) = measurementEngine.updateSweepLine_( ...
+                    plotState.handles(k), plotState.lineLength(k), plotX(mask), plotValues(mask));
             end
         end
     end
 
+    enableTemp = numel(scanObj.loops) > 1 && strlength(tempFile) > 0;
     lastTempSaveTic = [];
     function maybeSaveTemp(saveLoopHit)
-        if ~saveLoopHit || strlength(tempFile) == 0
+        if ~enableTemp || ~saveLoopHit
             return;
         end
         if ~isempty(lastTempSaveTic) && toc(lastTempSaveTic) < saveMinInterval_s
@@ -162,6 +132,9 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
     try
         runId = obj.nextRequestId_();
         obj.activeRunRequestId = runId;
+        if obj.scanStopRequested
+            obj.safeSendScanControl_(struct("type", "stop", "requestId", runId, "message", obj.scanStopMessage));
+        end
         obj.secondaryStopForwardedRunId = "";
         scanStart = datetime("now");
         scanForSave.startTime = scanStart;
@@ -183,13 +156,13 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
         gotAnyData = false;
         nextWaitLogTime = datetime("now") + seconds(2);
         sentFirstAck = false;
+        uiInterval = 0.05;
         lastUiPumpTic = tic;
 
         done = false;
         runComplete = false;
+        fut = obj.engineWorkerFuture_();
         while ~done
-            checkEsc();
-
             if ~isempty(obj.engineToClientBacklog)
                 backlog = obj.engineToClientBacklog;
                 obj.engineToClientBacklog = cell(1, 0);
@@ -201,27 +174,17 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
                 end
             end
 
-            qlen = obj.engineToClient.QueueLength;
-            for q = 1:qlen
-                if toc(lastUiPumpTic) >= 0.05
-                    drawnow;
-                    checkEsc();
-                    lastUiPumpTic = tic;
-                end
-                handleEngineMessage(poll(obj.engineToClient));
-                if done
-                    break;
-                end
-            end
-
-            if toc(lastUiPumpTic) >= 0.05
-                drawnow;
-                checkEsc();
-                lastUiPumpTic = tic;
-            end
-
             if done
                 break;
+            end
+
+            % Wake on incoming data or when the UI needs to service callbacks.
+            [msg, received] = poll(obj.engineToClient, max(0, uiInterval - toc(lastUiPumpTic)));
+            if received
+                handleEngineMessage(msg);
+            end
+            if toc(lastUiPumpTic) >= uiInterval
+                pumpUi(false);
             end
 
             if ~gotAnyData && obj.verboseClient && datetime("now") >= nextWaitLogTime
@@ -229,22 +192,20 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
                 nextWaitLogTime = datetime("now") + seconds(2);
             end
 
-            if obj.scanStopRequested && ~stopSent
-                sendClientStop();
-            end
-
-            fut = obj.engineWorkerFuture_();
-            if ~isempty(fut) && isprop(fut, "State") && fut.State ~= "running"
+            if ~done && ~isempty(fut) && isprop(fut, "State") && fut.State ~= "running"
                 error("measurementEngine:EngineWorkerFailed", "Engine worker failed during run. State: %s", fut.State);
             end
-
-            pause(1E-6);
         end
 
+        pumpUi(false); % Dispatch a stop already queued when runDone arrived.
         scanEnd = datetime("now");
         scanForSave.startTime = scanStart;
         scanForSave.endTime = scanEnd;
         scanForSave.duration = scanEnd - scanStart;
+        if obj.scanStopRequested && ~scanForSave.stopRequested
+            scanForSave.stopRequested = true;
+            scanForSave.stopMessage = obj.scanStopMessage;
+        end
         scanForSave.isComplete = runComplete && ~scanForSave.stopRequested;
         dataOut = measurementEngine.reshapeFlatData_(dataFlat, layout);
         obj.activeRunRequestId = "";
@@ -284,10 +245,16 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
             return;
         end
         if msg.requestId ~= runId
-            if any(string(msgType) == ["safePoint", "turboDirty", "scanStopRequested", "runDone"])
+            if any(string(msgType) == ["safePoint", "sweepReset", "turboDirty", "scanStopRequested", "runDone"])
                 return;
             end
             obj.engineToClientBacklog{end+1} = msg;
+            return;
+        end
+
+        if msgType == "sweepReset"
+            plotState = measurementEngine.resetSweepPlots_(plotState, msg.resetDispIdx);
+            pumpUi(false);
             return;
         end
 
@@ -302,24 +269,16 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
             loopIdx = double(msg.loopIdx);
             count = double(msg.count(:)).';
             plotValues = double(msg.plotValues(:));
-            [plotState, lastCount] = obj.applySafePlotUpdate_(plotState, lastCount, loopIdx, count, plotValues);
+            plotState = obj.applySafePlotUpdate_(plotState, loopIdx, count, plotValues);
             maybeSaveTemp(loopIdx == saveLI);
-            drawnow;
-            checkEsc();
-            if obj.scanStopRequested
-                if ~stopSent
-                    sendClientStop();
-                else
-                    obj.safeSendScanControl_(struct("type", "ack", "requestId", runId));
-                end
-            else
-                if ~sentFirstAck && obj.verboseClient
-                    sentFirstAck = true;
-                    obj.logClient_("send first ack " + runId);
-                end
-                obj.safeSendScanControl_(struct("type", "ack", "requestId", runId));
+            if ~isappdata(figHandle, "smSceneFailed")
+                pumpUi(true);
             end
-            lastUiPumpTic = tic;
+            if ~sentFirstAck && obj.verboseClient
+                sentFirstAck = true;
+                obj.logClient_("send first ack " + runId);
+            end
+            obj.safeSendScanControl_(struct("type", "ack", "requestId", runId));
             return;
         end
 
@@ -331,12 +290,10 @@ function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, s
             applyDataDirty(msg.channelIdx, msg.flatIdx, msg.values);
             applyTurboPlotDirty(msg);
             maybeSaveTemp(isfield(msg, "saveLoopHit") && logical(msg.saveLoopHit));
-            drawnow limitrate;
-            checkEsc();
+            pumpUi(false);
             if isfield(msg, "seq")
                 obj.safeSendScanControl_(struct("type", "turboReady", "requestId", runId, "seq", msg.seq));
             end
-            lastUiPumpTic = tic;
             return;
         end
 

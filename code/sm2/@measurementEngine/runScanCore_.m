@@ -1,4 +1,4 @@
-function [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapshotInterval, onSnapshot, onTemp, logFcn, isScanInProgressFcn)
+function [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapshotInterval, onSnapshot, onTemp, logFcn, isScanInProgressFcn, onReset)
     % Single-threaded scan loop. Stop via figure handle ESC + scan-progress callback.
     if nargin < 5
         snapshotInterval = duration.empty;
@@ -86,7 +86,7 @@ function [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapsh
         lastSnapshotTic = tic;
     end
 
-    enableTemp = ~isempty(onTemp) && isa(onTemp, "function_handle");
+    enableTemp = nloops > 1 && isa(onTemp, "function_handle");
     saveLoopIdx = NaN;
     saveMinInterval_s = NaN;
     lastTempSaveTic = [];
@@ -125,6 +125,9 @@ function [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapsh
                 loops_end_idx = nloops;
             end
             loopsToSet = 1:loops_end_idx;
+            if nargin >= 10 && ~isempty(meta.resetByLoop{loops_end_idx})
+                onReset(meta.resetByLoop{loops_end_idx});
+            end
         end
 
         batchSetChans = string.empty(0, 1);
