@@ -16,9 +16,15 @@ classdef instrument_OptiCool < instrumentInterface
 
         function obj = instrument_OptiCool(address)
             obj@instrumentInterface();
-            assemblyFile = NET.addAssembly('C:\QdOptiCool\LabVIEW\QDInstrument.dll');
+            instDir = fileparts(which(class(obj)));
+            assemblyPath = fullfile(instDir, "QDInstrument.dll");
+            if ~isfile(assemblyPath)
+                error("instrument_OptiCool:MissingDependency", "Missing instrument dependency: %s", assemblyPath);
+            end
+            assemblyFile = NET.addAssembly(assemblyPath);
             handle_instrumentType = assemblyFile.AssemblyHandle.GetType('QuantumDesign.QDInstrument.QDInstrumentBase+QDInstrumentType');
             instrumentType = handle_instrumentType.GetEnumValues().Get(4); 
+            % Local mode uses the registered QD.MULTIVU.OPTICOOL.1 OLE server.
             handle = QuantumDesign.QDInstrument.QDInstrumentFactory.GetQDInstrument(instrumentType, false, address);
 
             handle_temperatureStatus = assemblyFile.AssemblyHandle.GetType('QuantumDesign.QDInstrument.QDInstrumentBase+TemperatureStatus');
