@@ -26,14 +26,6 @@ function stopped = runTurboScanCore_(rack, scanObj, scanControlToEngine, engineT
         end
     end
 
-    pXL = meta.plotXLoop;
-    pYL = meta.plotYLoop;
-    pLI = meta.plotLocalIdx;
-    pByLoop = cell(1, nloops);
-    for li = 1:nloops
-        pByLoop{li} = find(pXL == li);
-    end
-
     saveLI = double(scanObj.saveloop);
     if ~(isfinite(saveLI) && saveLI >= 1 && mod(saveLI, 1) == 0)
         error("measurementEngine:InvalidSaveLoop", "saveloop must be a positive integer loop index.");
@@ -191,20 +183,19 @@ function stopped = runTurboScanCore_(rack, scanObj, scanControlToEngine, engineT
                 newdata = newdata(:);
 
                 linIdx = measurementEngine.computeFlatLinIdx_(layout, li, count);
-                channelIdx = (meta.offset0(li) + (1:meta.nScalarGet(li))).';
+                channelIdx = meta.channelsByLoop{li};
                 appendDirty(channelIdx, linIdx, newdata(1:numel(channelIdx)), li == saveLI);
 
-                dIdxs = pByLoop{li};
-                for j = 1:numel(dIdxs)
-                    k = dIdxs(j);
-                    lI = pLI(k);
-                    if lI >= 1 && lI <= numel(newdata)
-                        if pYL(k) > 0
-                            appendPlot(k, count(pXL(k)), count(pYL(k)), newdata(lI));
-                        else
-                            appendPlot(k, count(pXL(k)), 1, newdata(lI));
-                        end
-                    end
+                displays = meta.plotByLoop{li};
+                if ~isempty(displays)
+                    ensurePlotCapacity(numel(displays));
+                    rows = plotN + (1:numel(displays));
+                    plotDispIdx(rows) = displays;
+                    plotX(rows) = count(li);
+                    coords = [1, count]; % Line displays use yLoop zero.
+                    plotY(rows) = coords(1 + meta.plotYLoop(displays));
+                    plotValues(rows) = newdata(meta.plotLocalIdx(displays));
+                    plotN = plotN + numel(displays);
                 end
 
                 if toc(lastSnapTic) >= snapInt_s
@@ -325,15 +316,6 @@ function stopped = runTurboScanCore_(rack, scanObj, scanControlToEngine, engineT
         dirtyValues(rows) = values(:);
         dirtyN = dirtyN + n;
         dirtySaveLoopHit = dirtySaveLoopHit || saveLoopHit;
-    end
-
-    function appendPlot(displayIdx, xIdx, yIdx, value)
-        ensurePlotCapacity(1);
-        plotN = plotN + 1;
-        plotDispIdx(plotN) = displayIdx;
-        plotX(plotN) = xIdx;
-        plotY(plotN) = yIdx;
-        plotValues(plotN) = value;
     end
 
     function ensureDirtyCapacity(nExtra)

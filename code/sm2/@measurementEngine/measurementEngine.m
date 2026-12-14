@@ -1328,11 +1328,8 @@ classdef measurementEngine < handle
                 end
                 if ~isempty(scanObj.disp)
                     plotValues = nan(numel(scanObj.disp), 1);
-                    for k = 1:numel(scanObj.disp)
-                        if meta.plotXLoop(k) == loopIdx
-                            plotValues(k) = newdata(meta.plotLocalIdx(k));
-                        end
-                    end
+                    displays = meta.plotByLoop{loopIdx};
+                    plotValues(displays) = newdata(meta.plotLocalIdx(displays));
                     plotState = obj.applySafePlotUpdate_(plotState, loopIdx, count, plotValues);
                 end
                 drawnow;
@@ -1714,15 +1711,13 @@ classdef measurementEngine < handle
 
             totalScalar = sum(nScalarGet);
             dataloop = zeros(1, totalScalar);
-            for loopIdx = 1:nloops
-                if nScalarGet(loopIdx) == 0
-                    continue;
-                end
-                idxs = (offset0(loopIdx) + 1):(offset0(loopIdx) + nScalarGet(loopIdx));
-                dataloop(idxs) = loopIdx;
-            end
-
             meta = struct();
+            meta.channelsByLoop = cell(1, nloops);
+            for loopIdx = 1:nloops
+                idxs = offset0(loopIdx) + (1:nScalarGet(loopIdx));
+                dataloop(idxs) = loopIdx;
+                meta.channelsByLoop{loopIdx} = idxs.';
+            end
             meta.nloops = nloops;
             meta.npoints = npoints;
             meta.nScalarGet = nScalarGet;
@@ -1743,8 +1738,10 @@ classdef measurementEngine < handle
                 end
             end
             lastDisplayLoop = max(meta.plotXLoop, meta.plotYLoop);
+            meta.plotByLoop = cell(1, nloops);
             meta.resetByLoop = cell(1, nloops);
-            for li = 2:nloops
+            for li = 1:nloops
+                meta.plotByLoop{li} = find(meta.plotXLoop == li);
                 meta.resetByLoop{li} = find(lastDisplayLoop < li);
             end
         end

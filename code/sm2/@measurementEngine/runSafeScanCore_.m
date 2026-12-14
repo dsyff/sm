@@ -27,12 +27,7 @@ function stopped = runSafeScanCore_(rack, scanObj, scanControlToEngine, engineTo
         end
     end
 
-    % Precompute display info for safePoint plot values.
     numDisp = numel(scanObj.disp);
-    dispDL = meta.plotXLoop;
-    dispLI = meta.plotLocalIdx;
-
-    % Set constants.
     stopped = false;
     setCheckTimeout_s = seconds(rack.batchSetTimeout);
     if ~(isfinite(setCheckTimeout_s) && setCheckTimeout_s > 0)
@@ -156,15 +151,10 @@ function stopped = runSafeScanCore_(rack, scanObj, scanControlToEngine, engineTo
                 newdata = newdata(:);
 
                 linIdx = measurementEngine.computeFlatLinIdx_(layout, li, count);
-                channelIdx = (meta.offset0(li) + (1:meta.nScalarGet(li))).';
-
-                % Send safePoint with plot values.
+                channelIdx = meta.channelsByLoop{li};
                 plotValues = nan(numDisp, 1);
-                for k = 1:numDisp
-                    if dispDL(k) == li
-                        plotValues(k) = newdata(dispLI(k));
-                    end
-                end
+                displays = meta.plotByLoop{li};
+                plotValues(displays) = newdata(meta.plotLocalIdx(displays));
                 send(engineToClient, struct( ...
                     "type", "safePoint", ...
                     "requestId", requestId, ...

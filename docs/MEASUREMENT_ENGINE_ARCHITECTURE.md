@@ -65,7 +65,9 @@ Each mode has a dedicated static method with a self-contained measurement loop (
 - `runTurboScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, snapshotInterval, logFcn)` — turbo loop.
 - `runSafeScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, logFcn)` — safe loop.
 
-Both functions precompute all per-loop metadata (channels, wait times, data dimensions, strides, plot layout) before the main loop to keep the hot path fast.
+Both functions precompute channel and display indices, wait times, dimensions
+and strides per loop. Only the client holds the full scan arrays. The worker
+previously allocated and filled a second full copy that the caller discarded.
 
 A third function, `runScanCore_`, handles **single-threaded** (rack mode) scans. It uses the live figure handle for stop detection instead of a PDQ.
 
@@ -175,7 +177,7 @@ performs the same reset directly.
 ### Turbo mode protocol
 
 1. The client preallocates flat data arrays for the measured channels.
-2. As each data point is read, the worker appends dirty entries (`channelIdx`, `flatIdx`, `values`) plus compact plot updates (`plotDispIdx`, `plotX`, `plotY`, `plotValues`) to a pending batch.
+2. At each read the worker appends dirty entries (`channelIdx`, `flatIdx`, `values`) and the display updates (`plotDispIdx`, `plotX`, `plotY`, `plotValues`) as blocks to a pending batch.
 3. Periodically (default 0.2 s, controlled by the `turboSnapshotInterval` property), the worker sends `turboDirty` only if the previous `turboDirty` has been acknowledged by the client with `turboReady`. This check also runs between the short pause steps in `startwait` and `waittime`, so pending data can reach the GUI during settling without taking new measurements or blocking on an acknowledgment.
 4. If the client is behind, the worker keeps acquiring and coalesces more dirty entries into the pending batch instead of enqueueing more GUI data.
 5. Client applies every `turboDirty` batch to its local flat data mirror and live plots, then sends `turboReady`.
