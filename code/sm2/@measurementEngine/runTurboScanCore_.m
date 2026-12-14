@@ -115,20 +115,7 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
         batchSetVals = double.empty(0, 1);
         for li = fliplr(loopsToSet)
             pollControls();
-            if stopped
-                if ~isempty(batchSetChans)
-                    if enableLog && ~didLogSet
-                        didLogSet = true;
-                        msg = "runTurboScanCore_ first rackSet n=" + numel(batchSetChans);
-                        experimentContext.print(msg);
-                        logFcn(msg);
-                    end
-                    stopped = rackSetWithStop(batchSetChans, batchSetVals, stopped);
-                    batchSetChans = string.empty(0, 1);
-                    batchSetVals = double.empty(0, 1);
-                end
-                break;
-            end
+            if stopped, break; end
 
             setchans = setchansByLoop{li};
             if isempty(setchans), continue; end
@@ -156,7 +143,7 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
                     experimentContext.print(msg);
                     logFcn(msg);
                 end
-                stopped = rackSetWithStop(batchSetChans, batchSetVals, stopped);
+                rackSetWithStop(batchSetChans, batchSetVals);
                 batchSetChans = string.empty(0, 1);
                 batchSetVals = double.empty(0, 1);
                 if stopped, break; end
@@ -171,18 +158,15 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
                 end
             end
         end
-        if ~isempty(batchSetChans)
+        if ~stopped && ~isempty(batchSetChans)
             if enableLog && ~didLogSet
                 didLogSet = true;
                 msg = "runTurboScanCore_ first rackSet n=" + numel(batchSetChans);
                 experimentContext.print(msg);
                 logFcn(msg);
             end
-            stopped = rackSetWithStop(batchSetChans, batchSetVals, stopped);
+            rackSetWithStop(batchSetChans, batchSetVals);
         end
-        if stopped, break; end
-
-        pollControls();
         if stopped, break; end
 
         if ptIdx == 1
@@ -396,16 +380,15 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
         end
     end
 
-    function stoppedOut = rackSetWithStop(channelNames, values, stoppedIn)
+    function rackSetWithStop(channelNames, values)
         rack.rackSetWrite(channelNames, values);
-        stoppedOut = stoppedIn;
         startTimer = tic;
-        while ~stoppedOut && ~rack.rackSetCheck(channelNames)
+        while ~rack.rackSetCheck(channelNames)
+            pollControls();
+            if stopped, return; end
             assert(toc(startTimer) < setCheckTimeout_s, ...
                 "measurementEngine:SetCheckTimeout", ...
                 "Timed out waiting for rackSetCheck on channels: %s.", char(strjoin(string(channelNames(:)).', ", ")));
-            pollControls();
-            stoppedOut = stopped;
             pause(1E-6);
         end
     end

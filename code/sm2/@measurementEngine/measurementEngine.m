@@ -1203,6 +1203,14 @@ classdef measurementEngine < handle
             end
             actions = measurementScan.normalizeConsts(actions, fieldLabel);
             setMask = [actions.set] ~= 0;
+            getIdx = find(~setMask);
+            % A cancelled startup must not retain readbacks from a previous run.
+            for idx = getIdx
+                actions(idx).val = NaN;
+            end
+            if stopOnCancel && obj.scanStopRequested
+                return;
+            end
             if any(setMask)
                 setchans = string({actions(setMask).setchan});
                 if isrow(setchans)
@@ -1214,17 +1222,12 @@ classdef measurementEngine < handle
                 end
             end
 
-            getMask = ~setMask;
-            if any(getMask)
-                if stopOnCancel && obj.scanStopRequested
-                    return;
-                end
-                getchans = string({actions(getMask).setchan});
+            if ~isempty(getIdx) && ~(stopOnCancel && obj.scanStopRequested)
+                getchans = string({actions(getIdx).setchan});
                 if isrow(getchans)
                     getchans = getchans.';
                 end
                 newvals = double(obj.rackGetInternal_(getchans));
-                getIdx = find(getMask);
                 for k = 1:numel(getIdx)
                     actions(getIdx(k)).val = newvals(k);
                 end
@@ -1237,7 +1240,7 @@ classdef measurementEngine < handle
             end
 
             scanObj.consts = obj.applyScanActions_(scanObj.consts, "scan.consts", true);
-            scanObj.constsPrepared = true;
+            scanObj.constsPrepared = ~obj.scanStopRequested;
         end
 
         function scanForSave = applyFinishActions_(obj, scanForSave)

@@ -57,16 +57,7 @@ function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, 
     try
         rack.flush();
     for ptIdx = 1:totpoints
-        % Stop check
-        if experimentContext.isScanStopRequested()
-            stopped = true;
-        end
-        if ~stopped && scanControlToEngine.QueueLength > 0
-            ctl = poll(scanControlToEngine);
-            if isStopControl(ctl)
-                stopped = true;
-            end
-        end
+        pollStop();
         if stopped, break; end
 
         % Determine which loops to set.
@@ -85,26 +76,8 @@ function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, 
         batchSetChans = string.empty(0, 1);
         batchSetVals = double.empty(0, 1);
         for li = fliplr(loopsToSet)
-            if ~stopped && scanControlToEngine.QueueLength > 0
-                ctl = poll(scanControlToEngine);
-                if isStopControl(ctl)
-                    stopped = true;
-                end
-            end
-            if stopped
-                if ~isempty(batchSetChans)
-                    if enableLog && ~didLogSet
-                        didLogSet = true;
-                        msg = "runSafeScanCore_ first rackSet n=" + numel(batchSetChans);
-                        experimentContext.print(msg);
-                        logFcn(msg);
-                    end
-                    stopped = rackSetWithStop(batchSetChans, batchSetVals, stopped);
-                    batchSetChans = string.empty(0, 1);
-                    batchSetVals = double.empty(0, 1);
-                end
-                break;
-            end
+            pollStop();
+            if stopped, break; end
 
             setchans = setchansByLoop{li};
             if isempty(setchans), continue; end
@@ -132,58 +105,32 @@ function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, 
                     experimentContext.print(msg);
                     logFcn(msg);
                 end
-                stopped = rackSetWithStop(batchSetChans, batchSetVals, stopped);
+                rackSetWithStop(batchSetChans, batchSetVals);
                 batchSetChans = string.empty(0, 1);
                 batchSetVals = double.empty(0, 1);
                 if stopped, break; end
 
-                % Interruptible startwait
-                if count(li) == 1 && startwait_s(li) > 0
-                    rem_ = startwait_s(li);
-                    while rem_ > 0 && ~stopped
-                        if scanControlToEngine.QueueLength > 0
-                            ctl = poll(scanControlToEngine);
-                            if isStopControl(ctl)
-                                stopped = true; break;
-                            end
-                        end
-                        s_ = min(0.05, rem_); pause(s_); rem_ = rem_ - s_;
+                for delay = [startwait_s(li) * (count(li) == 1), waittime_s(li)]
+                    remaining = delay;
+                    while remaining > 0
+                        pollStop();
+                        if stopped, break; end
+                        step = min(0.05, remaining);
+                        pause(step);
+                        remaining = remaining - step;
                     end
-                end
-                if stopped, break; end
-
-                % Interruptible waittime
-                if waittime_s(li) > 0
-                    rem_ = waittime_s(li);
-                    while rem_ > 0 && ~stopped
-                        if scanControlToEngine.QueueLength > 0
-                            ctl = poll(scanControlToEngine);
-                            if isStopControl(ctl)
-                                stopped = true; break;
-                            end
-                        end
-                        s_ = min(0.05, rem_); pause(s_); rem_ = rem_ - s_;
-                    end
+                    if stopped, break; end
                 end
             end
         end
-        if ~isempty(batchSetChans)
+        if ~stopped && ~isempty(batchSetChans)
             if enableLog && ~didLogSet
                 didLogSet = true;
                 msg = "runSafeScanCore_ first rackSet n=" + numel(batchSetChans);
                 experimentContext.print(msg);
                 logFcn(msg);
             end
-            stopped = rackSetWithStop(batchSetChans, batchSetVals, stopped);
-        end
-        if stopped, break; end
-
-        % Stop check after set
-        if scanControlToEngine.QueueLength > 0
-            ctl = poll(scanControlToEngine);
-            if isStopControl(ctl)
-                stopped = true;
-            end
+            rackSetWithStop(batchSetChans, batchSetVals);
         end
         if stopped, break; end
 
@@ -197,12 +144,7 @@ function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, 
         end
 
         for li = loopsToRead
-            if ~stopped && scanControlToEngine.QueueLength > 0
-                ctl = poll(scanControlToEngine);
-                if isStopControl(ctl)
-                    stopped = true;
-                end
-            end
+            pollStop();
             if stopped, break; end
 
             getchans = getchansByLoop{li};
@@ -275,13 +217,7 @@ function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, 
             end
         end
 
-        % Stop check after read
-        if ~stopped && scanControlToEngine.QueueLength > 0
-            ctl = poll(scanControlToEngine);
-            if isStopControl(ctl)
-                stopped = true;
-            end
-        end
+        pollStop();
         if stopped, break; end
 
         % Update counters.
@@ -315,23 +251,22 @@ function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, 
         end
     end
 
-    function stoppedOut = rackSetWithStop(channelNames, values, stoppedIn)
+    function pollStop()
+        stopped = stopped || experimentContext.isScanStopRequested();
+        while ~stopped && scanControlToEngine.QueueLength > 0
+            stopped = isStopControl(poll(scanControlToEngine));
+        end
+    end
+
+    function rackSetWithStop(channelNames, values)
         rack.rackSetWrite(channelNames, values);
-        stoppedOut = stoppedIn;
         startTimer = tic;
-        while ~stoppedOut && ~rack.rackSetCheck(channelNames)
+        while ~rack.rackSetCheck(channelNames)
+            pollStop();
+            if stopped, return; end
             assert(toc(startTimer) < setCheckTimeout_s, ...
                 "measurementEngine:SetCheckTimeout", ...
                 "Timed out waiting for rackSetCheck on channels: %s.", char(strjoin(string(channelNames(:)).', ", ")));
-            if scanControlToEngine.QueueLength > 0
-                ctl = poll(scanControlToEngine);
-                if isStopControl(ctl)
-                    stoppedOut = true;
-                end
-            end
-            if experimentContext.isScanStopRequested()
-                stoppedOut = true;
-            end
             pause(1E-6);
         end
     end

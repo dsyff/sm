@@ -134,19 +134,7 @@ function [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapsh
         batchSetVals = double.empty(0, 1);
         for loopIdx = fliplr(loopsToSet)
             if ~stopped, stopped = shouldStop(); end
-            if stopped
-                if ~isempty(batchSetChans)
-                    if enableLog && ~didLogFirstSet
-                        didLogFirstSet = true;
-                        pairs = compose("%s=%g", batchSetChans(:), batchSetVals(:));
-                        logFcn("runScanCore_ first rackSet n=" + numel(batchSetChans) + " " + strjoin(pairs, ", "));
-                    end
-                    rack.rackSet(batchSetChans, batchSetVals);
-                    batchSetChans = string.empty(0, 1);
-                    batchSetVals = double.empty(0, 1);
-                end
-                break;
-            end
+            if stopped, break; end
 
             setchans = setchansByLoop{loopIdx};
             if isempty(setchans)
@@ -191,7 +179,7 @@ function [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapsh
                 if ~stopped, stopped = shouldStop(); end
             end
         end
-        if ~isempty(batchSetChans)
+        if ~stopped && ~isempty(batchSetChans)
             if enableLog && ~didLogFirstSet
                 didLogFirstSet = true;
                 pairs = compose("%s=%g", batchSetChans(:), batchSetVals(:));

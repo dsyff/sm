@@ -242,11 +242,12 @@ scan.finish = [ ...
 ```
 
 Startup constants, acquisition, finish actions, and final saving all execute
-while the scan is marked active. Canceling during a startup set-check stops
-further startup actions and proceeds to the scan's
-`finish` actions. Finish actions run after normal completion, cancellation, or
-an acquisition error. Acquisition-loop errors follow the graceful-stop path so
-partial data is saved; setup or finalization errors are rethrown after cleanup.
+while the scan is marked active. Once a stop is observed, SM skips pending
+startup actions and discards unsent sweep setpoints. An instrument call
+already in progress can still finish. Unread startup values remain NaN.
+Finish actions run after normal completion, cancellation or an acquisition
+error. Acquisition errors follow the graceful-stop path. Setup and finish
+errors propagate to the caller after cleanup.
 
 ### `instrumentRackRecipe`
 
