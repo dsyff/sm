@@ -102,7 +102,7 @@ function [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, s
                 lin = sub2ind(size(z), plotY(mask), plotX(mask));
                 z(lin) = plotValues(mask);
                 plotState.twoDData{k} = z;
-                set(plotState.handles(k), "CData", z);
+                set(plotState.handles(k), CData=z, AlphaData=~isnan(z));
             else
                 plotState.lineLength(k) = measurementEngine.updateSweepLine_( ...
                     plotState.handles(k), plotState.lineLength(k), plotX(mask), plotValues(mask));

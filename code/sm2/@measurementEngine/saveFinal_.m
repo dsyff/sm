@@ -48,9 +48,14 @@ function [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, pl
     rebuild = isappdata(figHandle, "smSceneFailed");
     if ~rebuild
         try
-            % Keep completed figures and FIG exports usable as ordinary MATLAB lines.
-            traces = findall(figHandle, "Type", "animatedline", "Tag", "smScanTrace");
-            for trace = reshape(traces, 1, [])
+            % Flush partial heatmap rows and preserve an empty new sweep after a reset.
+            for k = 1:numel(plotState.handles)
+                trace = plotState.handles(k);
+                if plotState.yLoop(k) > 0
+                    z = plotState.twoDData{k};
+                    set(trace, CData=z, AlphaData=~isnan(z));
+                    continue;
+                end
                 x = getappdata(trace, "smSweepX");
                 [~, acquired] = getpoints(trace);
                 y = nan(size(x));

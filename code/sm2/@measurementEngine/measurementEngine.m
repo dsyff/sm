@@ -1484,7 +1484,7 @@ classdef measurementEngine < handle
                     [yAxis, yLabel] = measurementEngine.buildLoopAxis_(scanObj, yLoop);
                     z0 = nan(numel(yAxis), numel(xAxis));
                     plotState.twoDData{k} = z0;
-                    plotState.handles(k) = imagesc(ax, xAxis, yAxis, z0);
+                    plotState.handles(k) = imagesc(ax, xAxis, yAxis, z0, AlphaData=false(size(z0)));
                     set(ax, "YDir", "normal");
                     colorbar(ax);
                     xlabel(ax, strrep(xLabel, "_", "\_"));
@@ -1542,13 +1542,10 @@ classdef measurementEngine < handle
             for k = find(plotState.xLoop == loopIdx)
                 if plotState.yLoop(k) > 0
                     yLoop = plotState.yLoop(k);
-                    if ~isnan(plotValues(k))
+                    plotState.twoDData{k}(count(yLoop), count(loopIdx)) = plotValues(k);
+                    if count(loopIdx) == plotState.npoints(loopIdx)
                         z = plotState.twoDData{k};
-                        z(count(yLoop), count(loopIdx)) = plotValues(k);
-                        plotState.twoDData{k} = z;
-                        if count(loopIdx) == plotState.npoints(loopIdx)
-                            set(plotState.handles(k), "CData", z);
-                        end
+                        set(plotState.handles(k), CData=z, AlphaData=~isnan(z));
                     end
                 else
                     plotState.lineLength(k) = measurementEngine.updateSweepLine_( ...
@@ -1567,7 +1564,7 @@ classdef measurementEngine < handle
             for k = reshape(displays, 1, [])
                 if plotState.yLoop(k) > 0
                     plotState.twoDData{k}(:) = NaN;
-                    set(plotState.handles(k), "CData", plotState.twoDData{k});
+                    set(plotState.handles(k), CData=plotState.twoDData{k}, AlphaData=0);
                 else
                     clearpoints(plotState.handles(k));
                     plotState.lineLength(k) = 0;

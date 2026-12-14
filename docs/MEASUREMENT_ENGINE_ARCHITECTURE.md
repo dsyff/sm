@@ -187,7 +187,10 @@ batch clears the affected lines and images before applying the new slice.
 This includes changes beyond a one-point loop. A batch spanning several sweeps
 keeps every data update for saving and displays only the current sweep.
 After acquisition the figure exposes ordinary MATLAB lines with the full
-sweep axis and NaNs at unmeasured points.
+sweep axis and NaNs at unmeasured points. Stopping during settling leaves
+the new sweep empty. Reopening an incomplete file with `smplot` shows the
+latest slice with data. Heatmaps hide NaNs, update even when a row ends
+in NaN, and include a partially acquired row before export.
 
 If client-side plot or GUI processing fails, the client sends an aborting `stop`
 control. This releases any outstanding final `turboDirty` acknowledgement wait
