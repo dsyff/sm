@@ -1,7 +1,8 @@
-function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, logFcn)
+function stopped = runSafeScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, logFcn)
     % Safe scan loop: send safePoint after each read, wait for ack/stop.
     enableLog = ~isempty(logFcn) && isa(logFcn, "function_handle");
-    meta = measurementEngine.computeScanMeta_(scanObj);
+    layout = measurementEngine.computeFlatDataLayout_(scanObj);
+    meta = layout.meta;
     nloops = meta.nloops;
     npoints = meta.npoints;
 
@@ -25,10 +26,6 @@ function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, 
             waittime_s(li) = double(wt);
         end
     end
-
-    % Allocate flat data arrays; the client reshapes them before saving.
-    layout = measurementEngine.computeFlatDataLayout_(scanObj);
-    data = measurementEngine.initializeFlatData_(layout);
 
     % Precompute display info for safePoint plot values.
     numDisp = numel(scanObj.disp);
@@ -158,12 +155,8 @@ function [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, 
                 newdata = double(rack.rackGet(getchans));
                 newdata = newdata(:);
 
-                % Store in flat data arrays.
                 linIdx = measurementEngine.computeFlatLinIdx_(layout, li, count);
                 channelIdx = (meta.offset0(li) + (1:meta.nScalarGet(li))).';
-                for k = 1:meta.nScalarGet(li)
-                    data{channelIdx(k)}(linIdx) = newdata(k);
-                end
 
                 % Send safePoint with plot values.
                 plotValues = nan(numDisp, 1);

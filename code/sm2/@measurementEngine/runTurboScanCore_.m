@@ -1,8 +1,8 @@
-function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, snapshotInterval, logFcn)
+function stopped = runTurboScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, snapshotInterval, logFcn)
     % Turbo scan loop: acquire continuously, send compact dirty batches when the client is ready.
     enableLog = ~isempty(logFcn) && isa(logFcn, "function_handle");
-    meta = measurementEngine.computeScanMeta_(scanObj);
     layout = measurementEngine.computeFlatDataLayout_(scanObj);
+    meta = layout.meta;
     nloops = meta.nloops;
     npoints = meta.npoints;
 
@@ -25,8 +25,6 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
             waittime_s(li) = double(wt);
         end
     end
-
-    data = measurementEngine.initializeFlatData_(layout);
 
     pXL = meta.plotXLoop;
     pYL = meta.plotYLoop;
@@ -194,9 +192,6 @@ function [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine,
 
                 linIdx = measurementEngine.computeFlatLinIdx_(layout, li, count);
                 channelIdx = (meta.offset0(li) + (1:meta.nScalarGet(li))).';
-                for k = 1:meta.nScalarGet(li)
-                    data{channelIdx(k)}(linIdx) = newdata(k);
-                end
                 appendDirty(channelIdx, linIdx, newdata(1:numel(channelIdx)), li == saveLI);
 
                 dIdxs = pByLoop{li};

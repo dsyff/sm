@@ -1857,8 +1857,8 @@ classdef measurementEngine < handle
 
         [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapshotInterval, onSnapshot, onTemp, logFcn, isScanInProgressFcn, onReset)
         stopped = waitWithStop_(waitDuration, figHandle, isScanInProgressFcn)
-        [data, stopped] = runTurboScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, snapshotInterval, logFcn)
-        [data, stopped] = runSafeScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, logFcn)
+        stopped = runTurboScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, snapshotInterval, logFcn)
+        stopped = runSafeScanCore_(rack, scanObj, scanControlToEngine, engineToClient, requestId, logFcn)
     end
 
     methods (Static)

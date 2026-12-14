@@ -128,7 +128,7 @@ function engineWorkerMain_(engineToClient, recipe, workerFprintfQueue, experimen
                         logCore = @wlog;
                     end
                     if mode == "safe"
-                        [~, stopped] = measurementEngine.runSafeScanCore_(rack, currentRunScanObj, scanControlToEngine, engineToClient, currentRunRequestId, logCore);
+                        stopped = measurementEngine.runSafeScanCore_(rack, currentRunScanObj, scanControlToEngine, engineToClient, currentRunRequestId, logCore);
                         completed = ~stopped;
                     elseif mode == "turbo"
                         snapshotInterval = seconds(0.2);
@@ -141,7 +141,7 @@ function engineWorkerMain_(engineToClient, recipe, workerFprintfQueue, experimen
                         if ~(isduration(snapshotInterval) && isfinite(seconds(snapshotInterval)) && snapshotInterval > seconds(0))
                             error("measurementEngine:InvalidTurboInterval", "Invalid snapshotInterval for turbo mode.");
                         end
-                        [~, stopped] = measurementEngine.runTurboScanCore_(rack, currentRunScanObj, scanControlToEngine, engineToClient, currentRunRequestId, snapshotInterval, logCore);
+                        stopped = measurementEngine.runTurboScanCore_(rack, currentRunScanObj, scanControlToEngine, engineToClient, currentRunRequestId, snapshotInterval, logCore);
                         completed = ~stopped;
                     else
                         error("measurementEngine:InvalidMode", "Unknown scan mode %s.", mode);

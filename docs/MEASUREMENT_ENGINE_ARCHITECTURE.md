@@ -174,7 +174,7 @@ performs the same reset directly.
 
 ### Turbo mode protocol
 
-1. Worker stores measured channels as flat 1D arrays.
+1. The client preallocates flat data arrays for the measured channels.
 2. As each data point is read, the worker appends dirty entries (`channelIdx`, `flatIdx`, `values`) plus compact plot updates (`plotDispIdx`, `plotX`, `plotY`, `plotValues`) to a pending batch.
 3. Periodically (default 0.2 s, controlled by the `turboSnapshotInterval` property), the worker sends `turboDirty` only if the previous `turboDirty` has been acknowledged by the client with `turboReady`. This check also runs between the short pause steps in `startwait` and `waittime`, so pending data can reach the GUI during settling without taking new measurements or blocking on an acknowledgment.
 4. If the client is behind, the worker keeps acquiring and coalesces more dirty entries into the pending batch instead of enqueueing more GUI data.
