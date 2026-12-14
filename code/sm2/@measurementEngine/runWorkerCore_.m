@@ -1,4 +1,4 @@
-function [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, scanObj, tempFile)
+function [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, scanObj, tempFile)
     % Runs a scan on the engine worker and keeps the save copy on the client.
 
     scanForSave = scanObj.toSaveStruct();

@@ -420,6 +420,11 @@ At the end of a run:
 
 - Checked/unchecked `scan.finish` rows are set/read before final image and PPT
   work. The refreshed rows are stored in the final MAT and PPT text.
+- If a finish action fails after acquisition, SM still saves the readings,
+  marks `scan.isComplete` false and records the error identifier and message
+  in `scan.finishError`. Unverified finish readbacks are NaN. SM skips image
+  and PPT exports and rethrows the original error so the queue stops. This
+  protects one-loop scans, which have no temporary save.
 - The final MAT file contains `scan` and `data`.
 - The scan timing fields (start/end/duration) are saved and included in PPT header text (when PPT is enabled).
 - The scan object is also saved to a separate `*_scan.mat`.

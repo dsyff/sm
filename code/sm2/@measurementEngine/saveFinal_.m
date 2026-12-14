@@ -1,13 +1,12 @@
-function [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, figHandle, pptEnabled, pptFile)
+function [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, plotState)
     arguments
         obj
         filename (1, 1) string {mustBeNonzeroLengthText}
         scanForSave (1, 1) struct
         data (1, :) cell
-        figHandle
-        pptEnabled (1, 1) logical
-        pptFile (1, 1) string
+        plotState (1, 1) struct
     end
+    figHandle = plotState.figHandle;
     pngSaved = false;
     closeDialogShown = false;
     if ~isempty(figHandle) && ishandle(figHandle)
@@ -40,7 +39,7 @@ function [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, fi
     end
 
     % PNG + PPT + FIG mirror legacy smrun behavior.
-    if isempty(figHandle) || ~ishandle(figHandle)
+    if isfield(scanForSave, "finishError") || ~isgraphics(figHandle, "figure")
         return;
     end
     if ~isappdata(figHandle, "smSceneFailed")
@@ -91,6 +90,7 @@ function [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, fi
         end
     end
 
+    [pptEnabled, pptFile] = smpptGetState();
     [figpath, figname] = fileparts(filename);
     if isempty(figname)
         figstring = filename;

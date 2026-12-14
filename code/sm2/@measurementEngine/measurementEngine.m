@@ -580,10 +580,56 @@ classdef measurementEngine < handle
 
             obj.logClient_("run() target file=" + filename);
 
-            if obj.constructionMode == "rack"
-                [dataOut, scanForSave, pngSaved] = obj.runLocal_(scanObj, filename);
-            else
-                [dataOut, scanForSave, pngSaved] = obj.runOnWorker_(scanObj, filename, mode);
+            if obj.constructionMode == "rack" && isempty(obj.rackLocal)
+                error("measurementEngine:MissingRack", "Local rack is not available.");
+            end
+            runError = MException.empty;
+            try
+                if obj.constructionMode == "rack"
+                    [dataOut, scanForSave, plots, pendingClose] = obj.runLocalCore_(obj.rackLocal, scanObj, filename + "~");
+                else
+                    scanObj.mode = mode;
+                    [dataOut, scanForSave, plots, pendingClose] = obj.runWorkerCore_(scanObj, filename + "~");
+                end
+            catch runError
+                scanForSave = scanObj.toSaveStruct();
+                scanForSave.isComplete = false;
+            end
+
+            obj.activeRunPhase = "finalizing";
+            if isempty(runError) && isgraphics(plots.figHandle, "figure")
+                set(plots.figHandle, "HandleVisibility", "on", ...
+                    "CloseRequestFcn", @(src, event) obj.onCloseDuringFinalization_(src, event));
+            end
+            finishError = MException.empty;
+            try
+                if ~isempty(scanForSave.finish)
+                    scanForSave.finish = obj.applyScanActions_(scanForSave.finish, "scan.finish");
+                end
+            catch finishError
+                if ~isempty(runError)
+                    rethrow(addCause(runError, finishError));
+                end
+                % Preserve acquired data even when Set After fails, including one-loop scans without checkpoints.
+                scanForSave.isComplete = false;
+                scanForSave.finishError = struct("identifier", finishError.identifier, "message", finishError.message);
+                for idx = find(~[scanForSave.finish.set])
+                    scanForSave.finish(idx).val = NaN;
+                end
+            end
+            if ~isempty(runError)
+                rethrow(runError);
+            end
+            try
+                [figHandle, pngSaved] = obj.saveFinal_(filename, scanForSave, dataOut, plots);
+            catch saveError
+                if ~isempty(finishError)
+                    rethrow(addCause(finishError, saveError));
+                end
+                rethrow(saveError);
+            end
+            if pendingClose && isgraphics(figHandle, "figure")
+                delete(figHandle);
             end
 
             if autoRun
@@ -591,6 +637,9 @@ classdef measurementEngine < handle
                     smrunUpdateGlobalState("engine", smrunIncrement(runToUse), runRevision);
                 catch
                 end
+            end
+            if ~isempty(finishError)
+                rethrow(finishError);
             end
 
             runMetadata.filename = filename;
@@ -1243,86 +1292,7 @@ classdef measurementEngine < handle
             scanObj.constsPrepared = ~obj.scanStopRequested;
         end
 
-        function scanForSave = applyFinishActions_(obj, scanForSave)
-            if ~isfield(scanForSave, "finish") || isempty(scanForSave.finish)
-                return;
-            end
-
-            scanForSave.finish = obj.applyScanActions_(scanForSave.finish, "scan.finish");
-        end
-
-        function scanForSave = applyFinishActionsAfterRun_(obj, scanForSave, runError)
-            try
-                scanForSave = obj.applyFinishActions_(scanForSave);
-            catch finishError
-                if isempty(runError)
-                    rethrow(finishError);
-                end
-                runError = addCause(runError, finishError);
-            end
-            if ~isempty(runError)
-                rethrow(runError);
-            end
-        end
-
-        function [dataOut, scanForSave, pngSaved] = runLocal_(obj, scanObj, filename)
-            rack = obj.rackLocal;
-            if isempty(rack)
-                error("measurementEngine:MissingRack", "Local rack is not available.");
-            end
-
-            tempFile = filename + "~";
-            runError = MException.empty;
-            try
-                [dataOut, scanForSave, figHandle, pendingClose] = obj.runLocalCore_(rack, scanObj, tempFile);
-            catch runError
-                scanForSave = scanObj.toSaveStruct();
-                scanForSave.isComplete = false;
-            end
-            [pptEnabled, pptFile] = smpptGetState();
-            obj.activeRunPhase = "finalizing";
-            if isempty(runError) && ishandle(figHandle)
-                set(figHandle, "HandleVisibility", "on", ...
-                    "CloseRequestFcn", @(src, event) obj.onCloseDuringFinalization_(src, event));
-            end
-            scanForSave = obj.applyFinishActionsAfterRun_(scanForSave, runError);
-            [figHandle, pngSaved] = obj.saveFinal_(filename, scanForSave, dataOut, figHandle, pptEnabled, string(pptFile));
-            if pendingClose && ~isempty(figHandle) && ishandle(figHandle)
-                delete(figHandle);
-            end
-        end
-
-        function [dataOut, scanForSave, pngSaved] = runOnWorker_(obj, scanObj, filename, mode)
-            arguments
-                obj
-                scanObj (1, 1) measurementScan
-                filename (1, 1) string {mustBeNonzeroLengthText}
-                mode (1, 1) string {mustBeMember(mode, ["safe", "turbo"])}
-            end
-
-            scanObj.mode = mode;
-            tempFile = filename + "~";
-            runError = MException.empty;
-            try
-                [dataOut, scanForSave, figHandle, pendingClose] = obj.runWorkerCore_(scanObj, tempFile);
-            catch runError
-                scanForSave = scanObj.toSaveStruct();
-                scanForSave.isComplete = false;
-            end
-            [pptEnabled, pptFile] = smpptGetState();
-            obj.activeRunPhase = "finalizing";
-            if isempty(runError) && ishandle(figHandle)
-                set(figHandle, "HandleVisibility", "on", ...
-                    "CloseRequestFcn", @(src, event) obj.onCloseDuringFinalization_(src, event));
-            end
-            scanForSave = obj.applyFinishActionsAfterRun_(scanForSave, runError);
-            [figHandle, pngSaved] = obj.saveFinal_(filename, scanForSave, dataOut, figHandle, pptEnabled, string(pptFile));
-            if pendingClose && ~isempty(figHandle) && ishandle(figHandle)
-                delete(figHandle);
-            end
-        end
-
-        function [dataOut, scanForSave, figHandle, pendingClose] = runLocalCore_(obj, rack, scanObj, tempFile)
+        function [dataOut, scanForSave, plotState, pendingClose] = runLocalCore_(obj, rack, scanObj, tempFile)
             % Runs a scan against a local rack and updates GUI on the client.
 
             scanForSave = scanObj.toSaveStruct();
@@ -1428,7 +1398,7 @@ classdef measurementEngine < handle
             scanForSave.isComplete = ~stopped;
         end
 
-        [dataOut, scanForSave, figHandle, pendingClose] = runWorkerCore_(obj, scanObj, tempFile)
+        [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, scanObj, tempFile)
         function [figHandle, plotState] = initLiveFigure_(obj, scanObj, scanForSave)
             dispEntries = scanObj.disp;
             numDisp = numel(dispEntries);
@@ -1587,7 +1557,7 @@ classdef measurementEngine < handle
             end
         end
 
-        [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, figHandle, pptEnabled, pptFile)
+        [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, plotState)
     end
 
     methods (Static, Access = private)
