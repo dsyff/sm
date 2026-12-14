@@ -129,29 +129,6 @@ for loopIdx = 1:numel(scanOut.loops)
 end
 
 plotNames = strings(1, totalPlotNames);
-plotNameIdx = 1;
-for loopIdx = 1:numel(scanOut.loops)
-    loopDef = scanOut.loops(loopIdx);
-    if ~isfield(loopDef, "getchan") || isempty(loopDef.getchan)
-        continue;
-    end
-    loopGetNames = string(loopDef.getchan);
-    loopGetNames = loopGetNames(:).';
-    for nameIdx = 1:numel(loopGetNames)
-        chanName = loopGetNames(nameIdx);
-        chanSize = bridge.getChannelSize(chanName);
-        if chanSize > 1
-            for vecIdx = 1:chanSize
-                plotNames(plotNameIdx) = chanName + "_" + vecIdx;
-                plotNameIdx = plotNameIdx + 1;
-            end
-        else
-            plotNames(plotNameIdx) = chanName;
-            plotNameIdx = plotNameIdx + 1;
-        end
-    end
-end
-
 plotLoops = zeros(1, totalPlotNames);
 plotNameIdx = 1;
 for loopIdx = 1:numel(scanOut.loops)
@@ -164,10 +141,14 @@ for loopIdx = 1:numel(scanOut.loops)
     for nameIdx = 1:numel(loopGetNames)
         chanName = loopGetNames(nameIdx);
         chanSize = bridge.getChannelSize(chanName);
-        for vecIdx = 1:max(1, chanSize)
-            plotLoops(plotNameIdx) = loopIdx;
-            plotNameIdx = plotNameIdx + 1;
+        indices = plotNameIdx:plotNameIdx + chanSize - 1;
+        plotLoops(indices) = loopIdx;
+        if chanSize > 1
+            plotNames(indices) = chanName + "_" + (1:chanSize);
+        else
+            plotNames(indices) = chanName;
         end
+        plotNameIdx = plotNameIdx + chanSize;
     end
 end
 
@@ -181,20 +162,7 @@ end
 oneDvals = [];
 twoDvals = [];
 for dispIdx = 1:numel(scanOut.disp)
-    dispName = "";
-    if isfield(scanOut.disp, "name")
-        dispName = string(scanOut.disp(dispIdx).name);
-    end
-    if strlength(dispName) == 0 && isfield(scanOut.disp, "channel")
-        channel_idx = scanOut.disp(dispIdx).channel;
-        if isnumeric(channel_idx) && isscalar(channel_idx) && channel_idx >= 1 && channel_idx <= numel(plotNames)
-            dispName = plotNames(channel_idx);
-        end
-    end
-    if strlength(dispName) == 0
-        continue;
-    end
-    channel_idx = find(plotNames == dispName, 1);
+    channel_idx = measurementScan.displayChannel(scanOut.disp(dispIdx), plotNames, plotLoops);
     if isempty(channel_idx)
         continue;
     end

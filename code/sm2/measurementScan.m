@@ -54,6 +54,41 @@ classdef measurementScan
     end
 
     methods (Static)
+        function idx = displayChannel(entry, names, loops)
+            % A record edit can shift scalar indices. Repeated names also need the acquisition loop.
+            idx = [];
+            channel = [];
+            name = strings(0, 1);
+            if isfield(entry, "channel")
+                channel = entry.channel;
+            end
+            if isfield(entry, "name")
+                name = string(entry.name);
+                name = name(~ismissing(name) & strlength(name) > 0);
+            end
+            if isempty(name) && (ischar(channel) || isstring(channel))
+                name = string(channel);
+            end
+            hasIndex = isnumeric(channel) && isscalar(channel) && channel >= 1 ...
+                && channel <= numel(names) && channel == fix(channel);
+            if isempty(name) && hasIndex
+                idx = double(channel);
+                return;
+            end
+            if ~isscalar(name), return; end
+
+            matches = find(names == name);
+            if numel(matches) > 1 && isfield(entry, "loop") && isscalar(entry.loop)
+                isImage = isfield(entry, "dim") && isequal(entry.dim, 2);
+                matches = matches(loops(matches) == entry.loop - isImage);
+            end
+            if isscalar(matches)
+                idx = matches;
+            elseif hasIndex && any(matches == channel)
+                idx = double(channel);
+            end
+        end
+
         function obj = fromStruct(scan, channelSizeFcn, mode)
             arguments
                 scan (1, 1) struct
@@ -211,61 +246,17 @@ classdef measurementScan
 
             if isfield(scan, "disp") && ~isempty(scan.disp)
                 obj.disp = scan.disp;
-                % Normalize disp entries so obj.disp(k).channel is a numeric scalar
-                % index into flatScalarGetNames (scalar-expanded order).
+                loopByChannel = repelem(1:nloops, cellfun(@numel, scalarByLoop));
                 plotNames = strings(numel(obj.disp), 1);
                 for dispIdx = 1:numel(obj.disp)
-                    name = "";
-                    dc = [];
-                    if isfield(obj.disp, "channel")
-                        dc = obj.disp(dispIdx).channel;
+                    idx = measurementScan.displayChannel(obj.disp(dispIdx), flatScalar, loopByChannel);
+                    if isempty(idx)
+                        error("measurementScan:InvalidDispChannel", ...
+                            "disp(%d) must identify one recorded channel. Check its name, loop and channel index.", dispIdx);
                     end
-
-                    if isfield(obj.disp, "name")
-                        nameCandidates = string(obj.disp(dispIdx).name);
-                        nameCandidates = nameCandidates(~ismissing(nameCandidates) & strlength(nameCandidates) > 0);
-                        if isscalar(nameCandidates)
-                            name = nameCandidates;
-                        elseif ~isempty(nameCandidates)
-                            error("measurementScan:InvalidDispChannel", ...
-                                "disp(%d).name must resolve to one plot channel name.", dispIdx);
-                        end
-                    end
-
-                    if strlength(name) == 0 && ~isempty(dc) && (isstring(dc) || ischar(dc))
-                        nameCandidates = string(dc);
-                        nameCandidates = nameCandidates(~ismissing(nameCandidates) & strlength(nameCandidates) > 0);
-                        if isscalar(nameCandidates)
-                            name = nameCandidates;
-                        elseif ~isempty(nameCandidates)
-                            error("measurementScan:InvalidDispChannel", ...
-                                "disp(%d).channel must resolve to one plot channel name.", dispIdx);
-                        end
-                    end
-
-                    if strlength(name) > 0
-                        idx = find(flatScalar == name, 1);
-                        if isempty(idx)
-                            error("measurementScan:InvalidDispChannel", "disp(%d) refers to unknown plot channel name %s.", dispIdx, name);
-                        end
-                        obj.disp(dispIdx).channel = double(idx);
-                        obj.disp(dispIdx).name = name;
-                        plotNames(dispIdx) = name;
-                        continue;
-                    end
-
-                    if isnumeric(dc)
-                        if ~isscalar(dc)
-                            error("measurementScan:InvalidDispChannel", ...
-                                "disp(%d).channel must be a numeric scalar plot channel index.", dispIdx);
-                        elseif dc >= 1 && dc <= numel(flatScalar)
-                            plotNames(dispIdx) = flatScalar(dc);
-                            obj.disp(dispIdx).name = plotNames(dispIdx);
-                            obj.disp(dispIdx).channel = double(dc);
-                        else
-                            error("measurementScan:InvalidDispChannel", "disp(%d).channel=%d is out of range (1..%d).", dispIdx, dc, numel(flatScalar));
-                        end
-                    end
+                    plotNames(dispIdx) = flatScalar(idx);
+                    obj.disp(dispIdx).channel = idx;
+                    obj.disp(dispIdx).name = plotNames(dispIdx);
                 end
                 obj.plotScalarNames = plotNames;
             end

@@ -1151,13 +1151,6 @@ function setplotchoices(varargin)
         % Disable 2D plots selection when there is only 1 loop
         numloops = length(smscan.loops);
         twoDEnabled = numloops > 1;
-        if ~twoDEnabled && isfield(smscan, 'disp') && ~isempty(smscan.disp)
-            keepMask = true(1, numel(smscan.disp));
-            for k = 1:numel(smscan.disp)
-                keepMask(k) = ~isfield(smscan.disp(k), 'dim') || ~isequal(smscan.disp(k).dim, 2);
-            end
-            smscan.disp = smscan.disp(keepMask);
-        end
         set(smaux.smgui.twoDplot_sth, 'Enable', onOffState(twoDEnabled));
         
         plotNames = string(plotchoicesAll.string);
@@ -1167,42 +1160,14 @@ function setplotchoices(varargin)
         if ~isempty(plotchoices2d.full_index)
             full_to_2d(plotchoices2d.full_index) = 1:numel(plotchoices2d.full_index);
         end
-        valid_disp_mask = true(1, length(smscan.disp));
-        for i=1:length(smscan.disp)
-            dispName = "";
-            if isfield(smscan.disp, "name")
-                dispName = string(smscan.disp(i).name);
+        for i = 1:numel(smscan.disp)
+            channel_idx = measurementScan.displayChannel(smscan.disp(i), plotNames, plotchoicesAll.loop);
+            if isempty(channel_idx), continue; end
+            if smscan.disp(i).dim == 1
+                newoneDvals(end+1) = channel_idx; %#ok<AGROW>
+            elseif smscan.disp(i).dim == 2 && full_to_2d(channel_idx) > 0
+                newtwoDvals(end+1) = full_to_2d(channel_idx); %#ok<AGROW>
             end
-            if strlength(dispName) == 0
-                channel_idx = smscan.disp(i).channel;
-                if channel_idx >= 1 && channel_idx <= numel(plotchoicesAll.string)
-                    dispName = plotNames(channel_idx);
-                end
-            end
-            if strlength(dispName) == 0
-                valid_disp_mask(i) = false;
-                continue;
-            end
-            channel_idx = find(plotNames == dispName, 1);
-            if isempty(channel_idx)
-                valid_disp_mask(i) = false;
-                continue;
-            end
-            smscan.disp(i).name = dispName;
-            smscan.disp(i).channel = channel_idx;
-            if smscan.disp(i).dim==1
-                newoneDvals = [newoneDvals channel_idx]; %#ok<AGROW>
-            elseif smscan.disp(i).dim == 2
-                mapped_idx = full_to_2d(channel_idx);
-                if mapped_idx > 0
-                    newtwoDvals = [newtwoDvals mapped_idx]; %#ok<AGROW>
-                else
-                    valid_disp_mask(i) = false;
-                end
-            end
-        end
-        if any(~valid_disp_mask)
-            smscan.disp = smscan.disp(valid_disp_mask);
         end
         newoneDvals = unique(sort(newoneDvals));
         newtwoDvals = unique(sort(newtwoDvals));

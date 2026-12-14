@@ -219,6 +219,14 @@ Each loop requires `npoints`, `setchan`, and one numeric `[start end]` entry in
 `setchanranges` per set channel. Get-only loops use an empty range cell array.
 Older range formats and point lists are rejected; there is no automatic conversion.
 
+The scan GUI, bridge and engine resolve display selections with
+`measurementScan.displayChannel`. Removing a record channel shifts later
+scalar indices. A unique name identifies the new index. When a name occurs
+more than once, the acquisition loop distinguishes the traces and a matching
+index distinguishes repeats within that loop. For heatmaps the acquisition
+loop is one below the display's outer loop. The GUI drops unavailable
+selections and direct runs reject unresolved references.
+
 If a scan includes any legacy "get constants" entries (`consts(k).set == 0`),
 `measurementEngine.run(...)` refreshes them once at run start (after applying
 any checked set constants) so the saved MAT/PPT metadata reflects run-start
