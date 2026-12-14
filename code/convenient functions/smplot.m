@@ -65,7 +65,7 @@ else
     titleRoot = char(fullfile(sourcePath, [sourceName sourceExt]));
 end
 
-subplotShape = determineLayout(numel(dispStruct));
+subplotShape = measurementScan.subplotShape(numel(dispStruct));
 sgtitle(figHandle, sprintf('Data from: %s', titleRoot), 'Interpreter', 'none');
 
 axisLabelFontSize = 14;
@@ -263,35 +263,6 @@ fprintf('Plot created from: %s\n', char(sourceLabel));
             end
         else
             figValue = 2000;
-        end
-    end
-
-    function layout = determineLayout(count)
-        switch count
-            case 0
-                layout = [1 1];
-            case 1
-                layout = [1 1];
-            case 2
-                layout = [1 2];
-            case {3,4}
-                layout = [2 2];
-            case {5,6}
-                layout = [2 3];
-            case {7,8,9}
-                layout = [3 3];
-            case {10,11,12}
-                layout = [3 4];
-            case {13,14,15,16}
-                layout = [4 4];
-            case {17,18,19,20}
-                layout = [4 5];
-            case {21,22,23,24,25}
-                layout = [5 5];
-            case {26,27,28,29,30}
-                layout = [5 6];
-            otherwise
-                layout = [6 6];
         end
     end
 

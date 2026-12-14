@@ -1485,7 +1485,7 @@ classdef measurementEngine < handle
             end
 
             meta = measurementEngine.computeScanMeta_(scanObj);
-            sbpl = measurementEngine.subplotShape_(numDisp);
+            sbpl = measurementScan.subplotShape(numDisp);
 
             plotState = struct();
             plotState.figHandle = figHandle;
@@ -1831,35 +1831,6 @@ classdef measurementEngine < handle
                 subs(end+1:numel(dims)) = 1;
             end
             linIdx = 1 + sum((subs - 1) .* layout.loopStride{loopIdx});
-        end
-
-        function sbpl = subplotShape_(numDisp)
-            switch numDisp
-                case 0
-                    sbpl = [1 1];
-                case 1
-                    sbpl = [1 1];
-                case 2
-                    sbpl = [1 2];
-                case {3, 4}
-                    sbpl = [2 2];
-                case {5, 6}
-                    sbpl = [2 3];
-                case {7, 8, 9}
-                    sbpl = [3 3];
-                case {10, 11, 12}
-                    sbpl = [3 4];
-                case {13, 14, 15, 16}
-                    sbpl = [4 4];
-                case {17, 18, 19, 20}
-                    sbpl = [4 5];
-                case {21, 22, 23, 24, 25}
-                    sbpl = [5 5];
-                case {26, 27, 28, 29, 30}
-                    sbpl = [5 6];
-                otherwise
-                    sbpl = [6 6];
-            end
         end
 
         function [axisValues, axisLabel] = buildLoopAxis_(scanObj, loopIdx)

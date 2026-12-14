@@ -54,6 +54,12 @@ classdef measurementScan
     end
 
     methods (Static)
+        function shape = subplotShape(count)
+            count = max(1, count);
+            cols = ceil(sqrt(count));
+            shape = [ceil(count / cols), cols];
+        end
+
         function idx = displayChannel(entry, names, loops)
             % A record edit can shift scalar indices. Repeated names also need the acquisition loop.
             idx = [];
