@@ -66,6 +66,7 @@ else
 end
 
 subplotShape = measurementScan.subplotShape(numel(dispStruct));
+isComplete = isfield(scan, "isComplete") && scan.isComplete;
 sgtitle(figHandle, sprintf('Data from: %s', titleRoot), 'Interpreter', 'none');
 
 axisLabelFontSize = 14;
@@ -266,23 +267,24 @@ fprintf('Plot created from: %s\n', char(sourceLabel));
         end
     end
 
-    function values = extractSlice(rawData, channelLoop, displayDims)
-        loopCount = nloops - channelLoop + 1;
-        if numel(rawData) ~= prod(npoints(channelLoop:end))
+    function values = extractSlice(raw, channelLoop, displayDims)
+        if numel(raw) ~= prod(npoints(channelLoop:end))
             error("smplot:DataShapeMismatch", "Data size does not match loop point counts.");
         end
-        % Put the fastest loop first, including implicit trailing singletons.
-        scanOrder = permute(rawData, [loopCount:-1:1, loopCount+1:max(2, loopCount)]);
-        sliceSize = prod(npoints(channelLoop:channelLoop + displayDims - 1));
-        slices = reshape(scanOrder, sliceSize, []);
-        sliceIndex = size(slices, 2);
-        if ~isfield(scan, "isComplete") || ~scan.isComplete
-            lastStored = find(any(~isnan(slices), 1), 1, "last");
-            if ~isempty(lastStored)
-                sliceIndex = lastStored;
+        % Storage order is outermost loop first. Reorder only the slice indices for incomplete scans.
+        outer = npoints(channelLoop + displayDims:end);
+        slices = reshape(raw, prod(outer), []);
+        idx = size(slices, 1);
+        if ~isComplete && idx > 1
+            order = reshape(1:idx, [fliplr(outer), 1]);
+            order = permute(order, [numel(outer):-1:1, numel(outer)+1]);
+            available = any(~isnan(slices), 2);
+            last = find(available(order), 1, "last");
+            if ~isempty(last)
+                idx = order(last);
             end
         end
-        values = double(reshape(slices(:, sliceIndex), npoints(channelLoop), []).');
+        values = double(reshape(slices(idx, :), [], npoints(channelLoop)));
     end
 
     function lbl = formatLabel(loopIdx, labelsCell)
