@@ -136,14 +136,12 @@ classdef instrument_LS336 < instrumentInterface
                 return;
             end
 
-            if input == "D"
-                % C-Mag insert rating supplied with the setup: 15 W at 25 ohms.
-                heater = obj.readNumericResponse("HTRSET? 1", 4);
-                userLimit = heater(2) == 0 && heater(3) >= 0.1 && heater(3) <= sqrt(15 / 25);
-                if heater(1) ~= 1 || ~(heater(2) == 1 || userLimit)
-                    error("instrument_LS336:SorptionHeaterRating", ...
-                        "Output 1 requires 25 ohms and the 0.707 A preset or a user limit of 0.100 to 0.774 A.");
-                end
+            % Both interchangeable heaters are rated 15 W at 25 ohms (insert manual, p. 4).
+            heater = obj.readNumericResponse("HTRSET? 1", 4);
+            userLimit = heater(2) == 0 && heater(3) >= 0.1 && heater(3) <= sqrt(15 / 25);
+            if heater(1) ~= 1 || ~(heater(2) == 1 || userLimit)
+                error("instrument_LS336:OutputOneHeaterRating", ...
+                    "Output 1 requires 25 ohms and the 0.707 A preset or a user limit of 0.100 to 0.774 A.");
             end
             temperature_K = obj.readNumericResponse("KRDG? " + input);
             status = obj.readNumericResponse("RDGST? " + input);
