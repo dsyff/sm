@@ -1,6 +1,8 @@
 # Strain Controller Control Flow
 
-This diagram is a simplified view of the strain controller in [instrument_strainController.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/instrument_strainController.m:15) and [strainWatchdog.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/private/strainWatchdog.m:240).
+This diagram summarizes [instrument_strainController.m](../code/instruments/@instrument_strainController/instrument_strainController.m) and [strainWatchdog.m](../code/instruments/@instrument_strainController/private/strainWatchdog.m).
+
+For the Montana strain setup, stop all scans before calling [`smstrainwarmup()`](../code/smbridge/smstrainwarmup.m). It zeros `activeControl`, `V_str_i` and `V_str_o`, starts warmup and waits up to six hours for the transition from `WarmingUp` to `Ready`. It then starts pump down with three nitrogen purges and no bakeout. The call returns when pump down starts.
 
 Simplifications used here:
 - Treat the actuator as a single piezo voltage `V_piezo`.
@@ -53,14 +55,12 @@ flowchart TD
 - The controller does not continuously solve for a voltage from displacement. It nudges the voltage toward a temperature-safe limit in bounded steps, using error magnitude to soften the step near target.
 - In the real implementation, that final "Choose next voltage move" block is split across outer/inner piezos plus anchor-point logic. This diagram intentionally collapses all of that into one actuator.
 
-## Code Map
+## Code map
 
-- Wrapper startup and channel API: [instrument_strainController.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/instrument_strainController.m:41)
-- Public watchdog channels exposed to the rack: [instrument_strainController.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/instrument_strainController.m:100)
-- Wrapper `GET`/`SET`/`CHECK` forwarding: [instrument_strainController.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/instrument_strainController.m:335)
-- Main watchdog loop: [strainWatchdog.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/private/strainWatchdog.m:240)
-- Measurement and state update: [strainWatchdog.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/private/strainWatchdog.m:258)
-- Overload / at-target decision: [strainWatchdog.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/private/strainWatchdog.m:277)
-- Real branch logic that this diagram simplifies away: [strainWatchdog.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/private/strainWatchdog.m:320)
-- Command handling for `activeControl`, tare, and direct access: [strainWatchdog.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/private/strainWatchdog.m:605)
-- Voltage bounds and displacement conversion helpers: [strainWatchdog.m](/c:/Users/Thomas/Desktop/sm-dev/code/instruments/@instrument_strainController/private/strainWatchdog.m:784)
+| Component | Source |
+| --- | --- |
+| Controller | [Worker startup](../code/instruments/@instrument_strainController/instrument_strainController.m#L74) · [Rack channels](../code/instruments/@instrument_strainController/instrument_strainController.m#L119) · [Read, set and check requests](../code/instruments/@instrument_strainController/instrument_strainController.m#L383) |
+| Watchdog loop | [Pending commands](../code/instruments/@instrument_strainController/private/strainWatchdog.m#L250) · [Measurements](../code/instruments/@instrument_strainController/private/strainWatchdog.m#L267) · [Overload and target checks](../code/instruments/@instrument_strainController/private/strainWatchdog.m#L287) |
+| Actuators | [Inner and outer voltage decisions](../code/instruments/@instrument_strainController/private/strainWatchdog.m#L330) · [Ramp to the anchor point](../code/instruments/@instrument_strainController/private/strainWatchdog.m#L370) |
+| Control commands | [Direct access](../code/instruments/@instrument_strainController/private/strainWatchdog.m#L570) · [Active control and tare](../code/instruments/@instrument_strainController/private/strainWatchdog.m#L615) |
+| Conversions | [Voltage bounds](../code/instruments/@instrument_strainController/private/strainWatchdog.m#L817) · [Displacement](../code/instruments/@instrument_strainController/private/strainWatchdog.m#L848) |
