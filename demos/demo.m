@@ -374,7 +374,7 @@ if LS336_Use
     recipe.addStatement("LS336", "handle_LS336.requireSetCheck = true;");
     recipe.addChannel("LS336", "T_A", "T", [], [], 0, 350);
     recipe.addChannel("LS336", "T_B", "T_VTI", [], [], 0, 350);
-    recipe.addChannel("LS336", "T_C", "T_CON", [], [], 0, 350);
+    recipe.addChannel("LS336", "T_C", "T_CON", [], [], 0, 350); % Read-only on the He-3 insert
     recipe.addChannel("LS336", "T_D", "T_SORP", [], [], 0, 350);
     % For He-3, confirm the cable at startup.
     % After rewiring, check the cable and update the choice

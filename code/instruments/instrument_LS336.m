@@ -37,12 +37,15 @@ classdef instrument_LS336 < instrumentInterface
             obj.setInterval = seconds(10);
             obj.cMagHe3 = options.cMagHe3;
 
-            tolerances = [0.1, 0.1, 0.1, 0.1];
-            if obj.cMagHe3
-                tolerances([1 4]) = 0.05;
-            end
             for k = 1:4
-                obj.addChannel("T_" + obj.temperatureInputs(k), setTolerances = tolerances(k));
+                channel = "T_" + obj.temperatureInputs(k);
+                if ~obj.cMagHe3 || k == 2
+                    obj.addChannel(channel, setTolerances = 0.1);
+                elseif k == 3
+                    obj.addChannel(channel); % Condenser thermometer only
+                else
+                    obj.addChannel(channel, setTolerances = 0.05);
+                end
             end
         end
 
@@ -74,10 +77,13 @@ classdef instrument_LS336 < instrumentInterface
 
         function setWriteChannelHelper(obj, channelIndex, target_K)
             validateattributes(target_K, {'double'}, {'real', 'finite', 'nonnegative'});
-            if obj.cMagHe3 && (channelIndex == 1 || channelIndex == 4)
-                obj.setOutputOne(channelIndex, target_K);
-            else
+            if ~obj.cMagHe3 || channelIndex == 2
                 writeline(obj.communicationHandle, sprintf("SETP %d,%.12g", channelIndex, target_K));
+            elseif channelIndex == 3
+                error("instrument_LS336:CondenserReadOnly", ...
+                    "The C-Mag He-3 condenser thermometer (Input C) is read-only.");
+            else
+                obj.setOutputOne(channelIndex, target_K);
             end
         end
 
