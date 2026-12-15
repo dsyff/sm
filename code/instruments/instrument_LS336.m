@@ -73,7 +73,7 @@ classdef instrument_LS336 < instrumentInterface
         function setWriteChannelHelper(obj, channelIndex, target_K)
             validateattributes(target_K, {'double'}, {'real', 'finite', 'nonnegative'});
             if obj.cMagHe3 && (channelIndex == 1 || channelIndex == 4)
-                obj.setOutputOne(channelIndex, target_K, true);
+                obj.setOutputOne(channelIndex, target_K);
             else
                 writeline(obj.communicationHandle, sprintf("SETP %d,%.12g", channelIndex, target_K));
             end
@@ -179,23 +179,23 @@ classdef instrument_LS336 < instrumentInterface
     methods (Access = private)
         function setOutputOneAndTwo(obj, target_K)
             if obj.cMagHe3
-                % A whole-system warmup must never send 300 K to the pump.
-                inputIndex = 1;
-                if target_K == 0
-                    mode = obj.readNumericResponse("OUTMODE? 1", 3);
-                    inputIndex = mode(2);
+                if target_K ~= 0
+                    error("instrument_LS336:He3WarmupDisabled", ...
+                        "Automated warmup is disabled for the C-Mag He-3 insert. Follow the insert warmup procedure.");
                 end
+                mode = obj.readNumericResponse("OUTMODE? 1", 3);
+                inputIndex = mode(2);
                 if ~ismember(inputIndex, [1 4])
                     error("instrument_LS336:OutputOneInput", "Expected Output 1 on Input A or D.");
                 end
-                obj.setOutputOne(inputIndex, target_K, false);
+                obj.setOutputOne(inputIndex, 0);
             else
                 writeline(obj.communicationHandle, sprintf("SETP 1,%g", target_K));
             end
             writeline(obj.communicationHandle, sprintf("SETP 2,%g", target_K));
         end
 
-        function setOutputOne(obj, channelIndex, target_K, manageRange)
+        function setOutputOne(obj, channelIndex, target_K)
             obj.stableSince = [];
             obj.lastPoll = [];
             if visastatus(obj.communicationHandle)
@@ -251,7 +251,7 @@ classdef instrument_LS336 < instrumentInterface
                 end
             end
 
-            changeRange = manageRange && mode == 1 && target_K > 0;
+            changeRange = mode == 1 && target_K > 0;
             if changeRange
                 current = obj.readNumericResponse("RANGE? 1");
                 if ~ismember(current, 0:3)

@@ -377,7 +377,7 @@ if LS336_Use
     recipe.addChannel("LS336", "T_C", "T_CON", [], [], 0, 350);
     recipe.addChannel("LS336", "T_D", "T_SORP", [], [], 0, 350);
     % To cool down: smeval("handle_LS336.cooldown()");      % SETP 1 and 2 -> 0 K
-    % To warm up: smeval("handle_LS336.warmup()");          % 300 K, C-Mag requires A
+    % Standard insert only: smeval("handle_LS336.warmup()"); % Disabled on the C-Mag He-3 insert
 end
 
 if GMPS4_Use
