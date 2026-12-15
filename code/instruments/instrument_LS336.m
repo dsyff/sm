@@ -130,9 +130,12 @@ classdef instrument_LS336 < instrumentInterface
             input = obj.temperatureInputs(channelIndex);
             settings = obj.readNumericResponse("OUTMODE? 1", 3);
             mode = settings(1);
-            if settings(2) ~= channelIndex || ~(mode == 1 || (mode == 2 && input == "A"))
+            % Allow a zero request if the sample was left in PID mode.
+            sampleMode = input == "A" && (mode == 2 || (target_K == 0 && mode == 1));
+            pumpMode = input == "D" && mode == 1;
+            if settings(2) ~= channelIndex || ~(sampleMode || pumpMode)
                 error("instrument_LS336:OutputOneInput", ...
-                    "Output 1 requires PID on %s (Zone also allowed on A). Found mode %g, input %g.", ...
+                    "Output 1 heating requires Zone on A or closed-loop PID on D. Requested %s, found mode %g, input %g.", ...
                     input, mode, settings(2));
             end
             sensor = obj.readNumericResponse("INTYPE? " + input, 5);
@@ -263,16 +266,13 @@ classdef instrument_LS336 < instrumentInterface
                 end
             end
 
-            changeRange = mode == 1 && target_K > 0;
+            changeRange = channelIndex == 4 && target_K > 0;
             if changeRange
                 current = obj.readNumericResponse("RANGE? 1");
                 if ~ismember(current, 0:3)
                     error("instrument_LS336:UnexpectedHeaterRange", "Unexpected Output 1 range %g.", current);
                 end
-                requested = max(1, current);
-                if channelIndex == 4
-                    requested = 2 + (target_K > 30);
-                end
+                requested = 2 + (target_K > 30);
                 if current > requested
                     obj.setRange(requested);
                 end
@@ -282,12 +282,10 @@ classdef instrument_LS336 < instrumentInterface
             if changeRange && current < requested
                 % A ramp can start from a previous sample setpoint above the
                 % pump target. Do not apply more power on that downward ramp.
-                if channelIndex == 4 && ramping && obj.readNumericResponse("SETP? 1") > target_K
+                if ramping && obj.readNumericResponse("SETP? 1") > target_K
                     error("instrument_LS336:PumpRamp", "Cannot raise pump power while ramping down from above %g K.", target_K);
                 end
-                if obj.verifyOutputOne(channelIndex, target_K) ~= mode
-                    error("instrument_LS336:OutputModeChanged", "Output 1 left PID control before the range change.");
-                end
+                obj.verifyOutputOne(channelIndex, target_K);
                 obj.setRange(requested);
             end
         end

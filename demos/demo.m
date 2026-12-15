@@ -376,7 +376,7 @@ if LS336_Use
     recipe.addChannel("LS336", "T_B", "T_VTI", [], [], 0, 350);
     recipe.addChannel("LS336", "T_C", "T_CON", [], [], 0, 350); % Read-only on the He-3 insert
     recipe.addChannel("LS336", "T_D", "T_SORP", [], [], 0, 350);
-    % For He-3, confirm the cable at startup.
+    % He-3 uses Zone on A (sample) or closed-loop PID on D (pump). Confirm the cable at startup.
     % After rewiring, check the cable and update the choice
     % with smset("LS336", "confirmedHeater", "sample") or smset("LS336", "confirmedHeater", "pump").
     % To cool down: smeval("handle_LS336.cooldown()");      % SETP 1 and 2 -> 0 K
