@@ -129,11 +129,7 @@ FourNine_Use = 0;
 MPMS3_Use = 0;
 LS336_Use = 0;
 LS336_CMagHe3 = false; % Only for the insert with sample A and sorption D sharing Output 1
-if LS336_CMagHe3
-    virtual_LS336He3_Use = 1;
-else
-    virtual_LS336He3_Use = 0;
-end
+virtual_LS336He3_Use = LS336_CMagHe3;
 GMPS4_Use = 0;
 TM620_Use = 0;
 BreakoutBox4x8_Use = 0;
