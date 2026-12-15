@@ -128,6 +128,7 @@ OptiCool_Use = 0;
 FourNine_Use = 0;
 MPMS3_Use = 0;
 LS336_Use = 0;
+LS336_CMagHe3 = false; % Only for the insert with sample A and sorption D sharing Output 1
 GMPS4_Use = 0;
 TM620_Use = 0;
 BreakoutBox4x8_Use = 0;
@@ -367,14 +368,15 @@ if MPMS3_Use
 end
 
 if LS336_Use
-    recipe.addInstrument("handle_LS336", "instrument_LS336", "LS336", gpibAddress(LS336_GPIB, adaptorIndex));
+    recipe.addInstrument("handle_LS336", "instrument_LS336", "LS336", gpibAddress(LS336_GPIB, adaptorIndex), ...
+        cMagHe3 = LS336_CMagHe3);
     recipe.addStatement("LS336", "handle_LS336.requireSetCheck = true;");
     recipe.addChannel("LS336", "T_A", "T", [], [], 0, 350);
     recipe.addChannel("LS336", "T_B", "T_VTI", [], [], 0, 350);
     recipe.addChannel("LS336", "T_C", "T_CON", [], [], 0, 350);
     recipe.addChannel("LS336", "T_D", "T_SORP", [], [], 0, 350);
     % To cool down: smeval("handle_LS336.cooldown()");      % SETP 1 and 2 -> 0 K
-    % To warm up: smeval("handle_LS336.warmup()");          % SETP 1 and 2 -> 300 K
+    % To warm up: smeval("handle_LS336.warmup()");          % 300 K, C-Mag requires A
 end
 
 if GMPS4_Use
@@ -1314,6 +1316,12 @@ if SDG2042X_mixed_TARB_Use
 end
 
 %% Virtual Instruments
+
+if LS336_Use && LS336_CMagHe3
+    recipe.addVirtualInstrument("handle_LS336He3", "virtualInstrument_LS336He3", "LS336He3");
+    % After verifying the pump wiring and Output 1 PID on D, run manually with
+    % smeval("handle_LS336He3.recondenseHe3()")
+end
 
 if SDG2042X_mixed_Use
     mixedPotChannels = strings(0, 1);

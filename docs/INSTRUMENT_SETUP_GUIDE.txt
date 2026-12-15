@@ -224,6 +224,43 @@
 %    In the instrument class, set `obj.numWorkersRequired = N` and use
 %    `instrumentWorker(...)` for the actual worker startup/handshake.
 %
+% LAKE SHORE 336 AND THE C-MAG HE-3 INSERT
+% ----------------------------------------
+% LS336_Use enables the controller. Existing recipes keep the A/B/C/D sensor
+% reads and Output 1/2/3/4 setpoints. Setup never starts a heating cycle.
+%
+% For the shared-heater insert only, also set LS336_CMagHe3 = true in demo.m
+% (instrument_LS336 constructor option cMagHe3 = true). Confirm the wiring
+% and the pump rating on the actual insert. The C-Mag settings assume 15 W
+% at 25 ohms. The driver checks the configured resistance and current limit
+% (0.707 A preset or 0.100 to 0.774 A user setting). It cannot measure them.
+%
+% Select Output 1 feedback on the controller before a SET. The software never
+% switches inputs. Both inputs must use kelvin when selected.
+%   T       (A)  PID keeps the active range or starts on Low. Zone mode uses
+%                the controller table. Traversed zones must use A or Default.
+%   T_SORP  (D)  PID uses Medium through 30 K and High above 30 K. Setting
+%                zero switches the range off before requesting 0 K.
+% T and T_SORP cannot be set together. With requireSetCheck enabled, a positive
+% SET waits for the ramp to finish and readings within +/-0.05 K for 60 s
+% (outputOneStabilitySeconds). T_VTI and T_CON keep the 0.1 K check.
+% warmup() requires A. cooldown() also handles D by turning off its heater.
+%
+% To recondense, keep T_SORP mapped to T_D, allow 0 and 40 K in the rack
+% limits and leave rack ramping disabled. Select PID on D. With the rack
+% idle, run this command after setup.
+%   smeval("handle_LS336He3.recondenseHe3()")
+% The cycle waits up to setTimeout (default 2 h) for 40 +/-0.2 K for 30 s,
+% then checks the pump throughout a 60-minute hold and reports every 10 min.
+% A failed check during the hold aborts the cycle. On completion or error
+% it attempts to switch off Output 1 and request 0 K while D is selected.
+% This call occupies the worker. Interrupting the client does not guarantee
+% a worker stop. Verify heater state locally after any interruption, loss of
+% communication or change of feedback input.
+% Controller commands and zones are documented in the Model 336 manual,
+% sections 4.5, 5.3 and 6.6.
+% https://www.lakeshore.com/docs/default-source/product-downloads/336manual.pdf
+%
 % KEITHLEY 6220 AND 2182A FOUR-PROBE DC MEASUREMENT
 % --------------------------------------------------
 % Enable K6220_Use and K2182A_Use in a copy of demos/demo.m. Use a separate
