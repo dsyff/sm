@@ -28,6 +28,10 @@ instrument owns their order and failure behavior. Keep this sequence inside
 the virtual class rather than spreading it across scan loops or the engine.
 
 Implemented examples:
+  - virtualInstrument_LS336He3 coordinates the C-Mag sorption cycle through
+    T_SORP. It checks the live rack mapping and limits before heating. The
+    physical LS336 driver verifies controller state and feedback. See
+    docs/LS336_CMAG_HE3.md for the setup and explicit start command.
   - virtualInstrument_SDG2042X_mixed coordinates mixed DDS and native-pure
     settings, grounding pots, one master resync, and delayed restoration.
     See docs/SDG2042X_WAVEFORM_GENERATORS.md for channels and migration.
@@ -144,6 +148,9 @@ To add a virtual instrument to a recipe:
 
   - Do not rely on globals: always use `obj.getMasterRackProxy()`.
   - Avoid recursion: do not read/write your own virtual channel(s) via the rack.
+  - The rack rejects nested gets while a physical batch is active. Read
+    dependent channels through the proxy in the virtual instrument's
+    getReadChannelHelper, which runs after the physical batch releases its lock.
   - Keep reads fast: virtual reads run inline with the measurement loop.
   - Direct physical instrument get/set calls inside virtual instruments are
     forbidden by policy, but not reliably blocked at runtime; use

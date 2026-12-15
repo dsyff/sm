@@ -1,11 +1,15 @@
 %% INSTRUMENT SETUP GUIDE
-% Canonical setup scripts:
-% - Recipe (worker engine): `demos/demo.m`
-% - Recipe (worker engine, n/E example, no hardware required): `demos/demo_nE.m`
-% - 4x8 breakout box + counter, saved circuit scan: `demos/demo_breakoutBox4x8_401.m`
-% - Legacy rack-on-client debug example (git-ignored): `tests/demo_nE.m`
+% Choose a setup script and copy it into your experiment folder.
+% - demos/demo_nE.m simulates a device and needs no instruments.
+% - demos/demo.m is the template for a Windows measurement rack.
+% - demos/demo_mac_k2450_gates.m sets up Keithley gates on an Intel Mac.
+% - demos/demo_breakoutBox4x8_401.m pairs a breakout box with a counter.
 %
-% Keep the relevant demo(s) up to date when you add/change instruments/channels.
+% For a real rack, edit the addresses, enable only the instruments you use,
+% and check channel names, limits and ramp rates before running your copy.
+% The script builds a recipe that tells SM how to connect to the rack.
+% smready(recipe) opens the scan editor and queue. See docs/SCANS.md to run
+% a measurement and docs/SLACK_NOTIFICATIONS.md for optional queue messages.
 %
 % MAIN SCRIPT CONVENTIONS
 % -----------------------
@@ -21,10 +25,25 @@
 % disabled in the shared demo and enable the devices needed in a personal setup.
 % For example, K6220_Use controls I_dc and K2182A_Use independently controls V_dc.
 %
-% For 2450 gates, copy the standard physical and virtualInstrument_gate blocks
-% from the demo. Enable a virtual gate together with the physical instrument
-% that provides its raw channels. Keep personal setups in the git-ignored
-% "personal setup scripts/" folder and shared instrument examples in demos/.
+% Keep shared instrument examples in demos/ and local rack debugging scripts
+% in the ignored tests/ folder. For personal setups inside the repository,
+% use the ignored "personal setup scripts/" folder.
+%
+% PROTECTED GATES
+% ---------------
+% Use instrument_K2450 with a Keithley 2450 in native mode. Disable 2400
+% emulation. Copy the physical and virtualInstrument_gate blocks from demo.m.
+% Enable the physical instrument and virtual_gate_bg_Use or virtual_gate_tg_Use.
+% Check that the underlying voltage channel's software limits allow zero.
+%
+% Sweep V_bg and record I_bg or VI_bg at each point. For the top gate, use
+% V_tg and I_tg or VI_tg. Reads of _raw channels bypass the protection check.
+% The gate requests zero immediately without a ramp and requests a graceful
+% scan stop after consecutive out-of-limit current readings at strictly
+% increasing absolute set voltages. The default count is 3 and the minimum is 2.
+% Review currentMin, currentMax and occurrence for your device before scanning.
+%   smget("virtual_gate_bg", "currentMax")
+%   smset("virtual_gate_bg", "occurrence", 3)
 %
 % ELECTRONIC BREAKOUT BOX (4 measurement rows x 8 device contacts)
 % --------------------------------------------------------------
@@ -94,8 +113,7 @@
 % 6) smready(rack)  OR  smready(recipe)
 %
 % STEP 0: Add sm-dev or sm-main code folder to the path
-% This matches tests/demo_nE.m and keeps sminit available.
-% Example:
+% The shared demo header checks both Desktop folders. This example uses sm-dev.
 %   username = string(getenv("USERNAME"));
 %   sm_dev_path = fullfile("C:\Users", username, "Desktop", "sm-dev");
 %   if exist(sm_dev_path, "dir")
@@ -105,9 +123,7 @@
 %
 % STEP 1: Run shared initialization
 %   sminit;
-% Setup and worker communication run without Java. To use the scan and queue
-% GUIs with -nojvm, use MATLAB R2025a or newer.
-% This checks MATLAB R2024a+ and Parallel Computing Toolbox. For a full software
+% sminit checks MATLAB R2024a+ and Parallel Computing Toolbox. For a full software
 % report (without connecting instruments):
 %   report = smcheckdependencies();
 %   report(report.Status ~= "OK", :)
@@ -151,7 +167,7 @@
 %
 % STEP 5: add channels to rack (user-facing names used by smget/smset)
 % Keep userChanName short and clear for manual typing; it must be unique in the rack.
-% Full signature (matches explicit-rack debug scripts like tests/demo_nE.m):
+% Full signature for an explicit rack
 %   rack.addChannel("instName", "instChanName", "userChanName", rampRate, rampThreshold, softMin, softMax)
 %
 % Notes:
@@ -162,7 +178,7 @@
 %
 % Examples:
 %   rack.addChannel("clock", "timeStamp", "time");
-%   rack.addChannel("K2450_A", "V_source", "V_bg", 1, 0.5, -10, 10);
+%   rack.addChannel("K2450_A", "V_source", "V_bg_raw", 1, 0.5, -10, 10);
 %   rack.addChannel("SR830_1", "XTheta", "Ixx_XTheta");
 %
 % STEP 6: finish setup + launch GUI
@@ -174,8 +190,7 @@
 %   recipe = instrumentRackRecipe();
 %   recipe.addInstrument("h", "instrument_ClassName", "friendlyName", ...);
 %   recipe.addChannel("friendlyName", "instChanName", "userChanName");
-%   recipe.addStatement("friendlyName", "h = handle_myInst.communicationHandle;");
-%   recipe.addStatement("friendlyName", "writeline(h, ""SCPI_COMMAND"");");
+%   recipe.addStatement("friendlyName", "h.requireSetCheck = true;");
 %   smready(recipe);
 %
 % Statement style guideline:
@@ -185,6 +200,12 @@
 %
 % Optional local-debug path with the same recipe (no engine worker):
 %   smready(recipe, singleThreaded = true);
+%
+% Once setup succeeds, use the friendly channel names for measurements.
+% smget("instrumentName") lists the readable properties of a rack instrument.
+% For an allowed property, use smget("instrumentName", "propertyName") or
+% smset("instrumentName", "propertyName", value). Property access uses the
+% instrument name, while channel access uses the user-facing channel name.
 %
 % RACK SCRIPT -> RECIPE SCRIPT MIGRATION
 % --------------------------------------
@@ -226,41 +247,17 @@
 %
 % LAKE SHORE 336 AND THE C-MAG HE-3 INSERT
 % ----------------------------------------
-% LS336_Use enables the controller. Existing recipes keep the A/B/C/D sensor
-% reads and Output 1/2/3/4 setpoints. Setup never starts a heating cycle.
+% LS336_Use enables the controller. Keep LS336_CMagHe3 = false for the
+% standard A/B/C/D to Output 1/2/3/4 mapping.
 %
-% For the shared-heater insert only, also set LS336_CMagHe3 = true in demo.m
-% (instrument_LS336 constructor option cMagHe3 = true). The demo sets
-% virtual_LS336He3_Use automatically from LS336_CMagHe3. Confirm the wiring
-% and the pump rating on the actual insert. The C-Mag settings assume 15 W
-% at 25 ohms. The driver checks the configured resistance and current limit
-% (0.707 A preset or 0.100 to 0.774 A user setting). It cannot measure them.
+% Only on the insert where sample A and pump D share Output 1, set
+% LS336_CMagHe3 = true. The demo sets virtual_LS336He3_Use automatically.
+% Select feedback on the controller before setting T or T_SORP. Setup
+% alone never starts a recondensation cycle.
 %
-% Select Output 1 feedback on the controller before a SET. The software never
-% switches inputs. Both inputs must use kelvin when selected.
-%   T       (A)  PID keeps the active range or starts on Low. Zone mode uses
-%                the controller table. Traversed zones must use A or Default.
-%   T_SORP  (D)  PID uses Medium through 30 K and High above 30 K. Setting
-%                zero switches the range off before requesting 0 K.
-% T and T_SORP cannot be set together. With requireSetCheck enabled, a positive
-% SET waits for the ramp to finish and readings within +/-0.05 K for 60 s
-% (outputOneStabilitySeconds). T_VTI and T_CON keep the 0.1 K check.
-% warmup() requires A. cooldown() also handles D by turning off its heater.
-%
-% To recondense, keep T_SORP mapped to T_D, allow 0 and 40 K in the rack
-% limits and leave rack ramping disabled. Select PID on D. With the rack
-% idle, run this command after setup.
-%   smeval("handle_LS336He3.recondenseHe3()")
-% The cycle waits up to setTimeout (default 2 h) for 40 +/-0.2 K for 30 s,
-% then checks the pump throughout a 60-minute hold and reports every 10 min.
-% A failed check during the hold aborts the cycle. On completion or error
-% it attempts to switch off Output 1 and request 0 K while D is selected.
-% This call occupies the worker. Interrupting the client does not guarantee
-% a worker stop. Verify heater state locally after any interruption, loss of
-% communication or change of feedback input.
-% Controller commands and zones are documented in the Model 336 manual,
-% sections 4.5, 5.3 and 6.6.
-% https://www.lakeshore.com/docs/default-source/product-downloads/336manual.pdf
+% Read docs/LS336_CMAG_HE3.md before using this profile. It covers updating
+% older recipes, checking the heater rating and channel limits, and running
+% or troubleshooting the monitored cycle.
 %
 % KEITHLEY 6220 AND 2182A FOUR-PROBE DC MEASUREMENT
 % --------------------------------------------------
