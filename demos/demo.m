@@ -129,6 +129,11 @@ FourNine_Use = 0;
 MPMS3_Use = 0;
 LS336_Use = 0;
 LS336_CMagHe3 = false; % Only for the insert with sample A and sorption D sharing Output 1
+if LS336_CMagHe3
+    virtual_LS336He3_Use = 1;
+else
+    virtual_LS336He3_Use = 0;
+end
 GMPS4_Use = 0;
 TM620_Use = 0;
 BreakoutBox4x8_Use = 0;
@@ -1317,7 +1322,7 @@ end
 
 %% Virtual Instruments
 
-if LS336_Use && LS336_CMagHe3
+if LS336_Use && virtual_LS336He3_Use
     recipe.addVirtualInstrument("handle_LS336He3", "virtualInstrument_LS336He3", "LS336He3");
     % After verifying the pump wiring and Output 1 PID on D, run manually with
     % smeval("handle_LS336He3.recondenseHe3()")

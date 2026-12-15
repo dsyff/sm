@@ -230,7 +230,8 @@
 % reads and Output 1/2/3/4 setpoints. Setup never starts a heating cycle.
 %
 % For the shared-heater insert only, also set LS336_CMagHe3 = true in demo.m
-% (instrument_LS336 constructor option cMagHe3 = true). Confirm the wiring
+% (instrument_LS336 constructor option cMagHe3 = true). The demo sets
+% virtual_LS336He3_Use automatically from LS336_CMagHe3. Confirm the wiring
 % and the pump rating on the actual insert. The C-Mag settings assume 15 W
 % at 25 ohms. The driver checks the configured resistance and current limit
 % (0.707 A preset or 0.100 to 0.774 A user setting). It cannot measure them.
