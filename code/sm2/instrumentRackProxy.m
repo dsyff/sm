@@ -37,13 +37,18 @@ classdef (Sealed) instrumentRackProxy < handle
             TF = obj.getMasterRack().rackSetCheck(channelFriendlyNames);
         end
 
-        function assertChannelsExist(obj, channelFriendlyNames)
-            channelFriendlyNames = unique(string(channelFriendlyNames(:)));
-            available = obj.getMasterRack().channelTable.channelFriendlyNames;
-            missing = channelFriendlyNames(~ismember(channelFriendlyNames, available));
-            if ~isempty(missing)
+        function info = assertChannelsExist(obj, channelFriendlyNames)
+            channelFriendlyNames = string(channelFriendlyNames(:));
+            channels = obj.getMasterRack().channelTable;
+            [found, rows] = ismember(channelFriendlyNames, channels.channelFriendlyNames);
+            if ~all(found)
                 error("instrumentRackProxy:MissingRackChannels", ...
-                    "These rack channels are missing: %s", strjoin(missing, ", "));
+                    "These rack channels are missing: %s", strjoin(unique(channelFriendlyNames(~found)), ", "));
+            end
+            if nargout
+                % Return configuration in request order, without physical handles.
+                info = channels(rows, ["instrumentFriendlyNames", "channels", "channelFriendlyNames", ...
+                    "rampRates", "softwareMins", "softwareMaxs"]);
             end
         end
 

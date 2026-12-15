@@ -158,7 +158,12 @@ To add a virtual instrument to a recipe:
     acquisition, use `masterRackProxy.getReviewedInstrumentHandleForNonChannelMethod(...)`
     and document why the exception is not physical channel I/O.
   - `rackSetWriteImmediate(...)` is reserved for safety actions that must bypass
-    configured ramps, such as the gate current-limit zeroing path.
+    configured ramps, such as the gate current-limit zeroing path. Software
+    limits still apply. A positive minimum can turn a requested zero into a
+    nonzero setpoint. Use `info = masterRackProxy.assertChannelsExist(names)`
+    to check the live channel mapping, ramp rates and limits before starting
+    a sequence that relies on a particular shutdown value. The result is a
+    snapshot in request order and contains no instrument handles.
 
 
 ================================================================================
