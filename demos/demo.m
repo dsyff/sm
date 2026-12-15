@@ -376,6 +376,9 @@ if LS336_Use
     recipe.addChannel("LS336", "T_B", "T_VTI", [], [], 0, 350);
     recipe.addChannel("LS336", "T_C", "T_CON", [], [], 0, 350);
     recipe.addChannel("LS336", "T_D", "T_SORP", [], [], 0, 350);
+    % For He-3, confirm the cable at startup.
+    % After rewiring, check the cable and update the choice
+    % with smset("LS336", "confirmedHeater", "sample") or smset("LS336", "confirmedHeater", "pump").
     % To cool down: smeval("handle_LS336.cooldown()");      % SETP 1 and 2 -> 0 K
     % Standard insert only: smeval("handle_LS336.warmup()"); % Disabled on the C-Mag He-3 insert
 end
@@ -1522,6 +1525,15 @@ end
 %smready(recipe, singleThreaded = true); % Debug: run recipe on client instead of engine worker.
 %smready(recipe, verboseClient=true, verboseWorker=true); % Debug: allow logging to files.
 smready(recipe);
+if LS336_Use && LS336_CMagHe3
+    heaterChoice = questdlg( ...
+        "Check the Output 1 cable. Which heater is physically connected? If unsure, leave it unconfirmed.", ...
+        "C-Mag He-3 | LS336 Output 1", "Sample", "Pump", "Unconfirmed", "Unconfirmed");
+    if ~strcmp(heaterChoice, "Sample") && ~strcmp(heaterChoice, "Pump")
+        heaterChoice = "";
+    end
+    smset("LS336", "confirmedHeater", lower(string(heaterChoice)));
+end
 if SDG2042X_mixed_Use && strlength(mixedCSVFile) > 0
     smloadSDG2042XCSV(mixedCSVFile);
 end

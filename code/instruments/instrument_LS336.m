@@ -10,6 +10,8 @@ classdef instrument_LS336 < instrumentInterface
     end
 
     properties
+        % Operator declaration for the manually wired C-Mag Output 1.
+        confirmedHeater (1,1) string {mustBeMember(confirmedHeater, ["", "sample", "pump"])} = "";
         outputOneStabilitySeconds (1,1) double {mustBeFinite, mustBeNonnegative} = 60;
     end
 
@@ -134,6 +136,12 @@ classdef instrument_LS336 < instrumentInterface
             temperature_K = NaN;
             if target_K == 0
                 return;
+            end
+
+            if (input == "A" && obj.confirmedHeater ~= "sample") || ...
+                    (input == "D" && obj.confirmedHeater ~= "pump")
+                error("instrument_LS336:HeaterConfirmation", ...
+                    "Check the Output 1 cable and set confirmedHeater to ""sample"" for A or ""pump"" for D.");
             end
 
             % Both interchangeable heaters are rated 15 W at 25 ohms (insert manual, p. 4).
