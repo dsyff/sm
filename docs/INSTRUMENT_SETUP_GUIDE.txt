@@ -252,8 +252,13 @@
 %
 % Only on the insert where sample A and pump D share Output 1, set
 % LS336_CMagHe3 = true. The demo sets virtual_LS336He3_Use automatically.
-% Select feedback on the controller before setting T or T_SORP. Setup
-% alone never starts a recondensation cycle.
+% For Output 1, use Zone on A for the sample or closed-loop PID on D
+% for the sorption pump. The demo asks once at startup which heater is
+% wired. T_CON (C) is read-only. T_VTI (B) still controls Output 2.
+% After rewiring, update the choice as shown in docs/LS336_CMAG_HE3.md.
+% The sample and pump heaters on Output 1 are each rated for 15 W
+% maximum at 25 ohms. The He-3 profile disables warmup(). Setup alone
+% never starts a recondensation cycle.
 %
 % Read docs/LS336_CMAG_HE3.md before using this profile. It covers updating
 % older recipes, checking the heater rating and channel limits, and running

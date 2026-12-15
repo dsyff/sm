@@ -12,32 +12,63 @@ LS336_CMagHe3 = true;
 virtual_LS336He3_Use = LS336_CMagHe3;
 ```
 
-The third line follows the profile automatically. If you are updating an older script, also copy the `if LS336_Use` block, including `cMagHe3 = LS336_CMagHe3`, and the `if LS336_Use && virtual_LS336He3_Use` block from the demo. With the controller disabled, neither instrument is created. Running setup alone never starts a cycle.
+The third line follows the profile automatically. With the controller disabled, neither instrument is created. Running setup alone never starts a cycle.
+
+When updating an older setup, copy the physical `if LS336_Use` block, the virtual `if LS336_Use && virtual_LS336He3_Use` block, and the `if LS336_Use && LS336_CMagHe3` dialog after `smready(recipe)` from the demo. Older copies without the dialog can use the commands below.
 
 ## Read and set temperatures
 
-The demo uses these names and reads temperatures in kelvin. Only the output mapping changes with the profile.
+The demo reads all four thermometers in kelvin. The output numbers below are the addresses SM uses for setpoints. The 336 has two powered heater outputs. Outputs 3 and 4 are analog control signals.
 
 | Rack channel | Sensor | Standard output | C-Mag output |
 | --- | --- | --- | --- |
-| `T` | A, sample | 1 | 1 |
-| `T_VTI` | B | 2 | 2 |
-| `T_CON` | C | 3 | 3 |
-| `T_SORP` | D, sorption pump | 4 | 1 |
+| `T` | A, sample | 1 | 1, Zone |
+| `T_VTI` | B, VTI tail | 2 | 2 |
+| `T_CON` | C, 1 K condenser | 3 | Read-only |
+| `T_SORP` | D, sorption pump | 4 | 1, closed-loop PID |
 
-For the C-Mag profile, **select the feedback input on the controller** before setting Output 1 and use kelvin for the selected input. SM checks the assignment and leaves it unchanged. You can read A and D together. You cannot set `T` and `T_SORP` together.
+Use `smget("T_CON")` or record the channel in a scan. The He-3 driver rejects all `T_CON` setpoints, including zero, without writing to Output 3.
 
-- **Sample (A).** In PID mode, a positive setpoint keeps the active range or selects Low if the range is Off. In Zone mode, the controller table must cover the path, use A or Default along it, and provide an active range at a positive target.
-- **Sorption pump (D).** SM requires PID. Positive targets use Medium through 30 K and High above 30 K. A zero request first switches the heater range Off and verifies it, then requests a 0 K setpoint.
-- **Settling.** With `requireSetCheck` enabled, a positive Output 1 set waits for the controller ramp to finish and for readings within ±0.05 K for 60 seconds (`outputOneStabilitySeconds`). B and C keep their ±0.1 K check.
-- **Whole-system commands.** `warmup()` requests 300 K on outputs 1 and 2 and requires A on Output 1 in this profile. `cooldown()` requests zero on both outputs and handles D by switching its heater range Off first.
+## Confirm the Output 1 wiring
+
+The C-Mag He-3 demo asks **once at startup** which heater is physically connected to Output 1. Check the cable and select **Sample** or **Pump**. Closing the dialog or choosing **Unconfirmed** blocks positive Output 1 setpoints. Temperature reads and Output 1 cooldown remain available. The dialog never appears during a scan.
+
+Select the matching mode and feedback input in kelvin on the controller. SM checks these settings and leaves them unchanged. After rewiring, check the cable again and update the choice in MATLAB while the rack is idle, before requesting heat.
+
+| Heater actually connected | Controller setting | Command |
+| --- | --- | --- |
+| Sample | Zone on A | `smset("LS336", "confirmedHeater", "sample")` |
+| Main sorption pump | Closed-loop PID on D | `smset("LS336", "confirmedHeater", "pump")` |
+
+Avoid hard-coding a heater choice in the setup script. SM remembers the operator's choice for the controller session and cannot detect a cable change. Check it with `smget("LS336", "confirmedHeater")` or clear it with `smset("LS336", "confirmedHeater", "")`. Clearing it does not turn off a running heater.
+
+## Set temperatures
+
+Positive setpoints on Output 1 require the operator's choice and controller feedback to agree with the requested channel. You can read A and D together, but cannot set both together.
+
+- **Sample (A).** Heating requires Zone mode. The zone table must cover the setpoint path, use A or Default along it, and provide an active range at a positive target. SM still accepts a zero request if the sample was left in PID mode.
+- **Sorption pump (D).** SM requires closed-loop PID. Positive targets use Medium through 30 K and High above 30 K. A zero request first switches the heater range Off and verifies it, then requests a 0 K setpoint.
+- **Settling.** With `requireSetCheck` enabled, a positive Output 1 set waits for the controller ramp to finish and for readings within ±0.05 K for 60 seconds (`outputOneStabilitySeconds`). The VTI keeps its ±0.1 K check.
+- **Whole-system commands.** The He-3 profile rejects `warmup()` before sending any command to either output. The standard profile retains its 300 K warmup. `cooldown()` requests zero on both outputs and handles D by switching its heater range Off first.
+
+## Heater power and temperature limits
+
+The sample and main sorption pump heaters are each rated **25 Ω, 15 W maximum** (Cryomagnetics C-Mag He-3 insert manual, p. 4). This rating applies to the two interchangeable loads on Output 1. Verify the VTI tail heater on Output 2 separately.
+
+Before a positive set on A or D, SM reads `HTRSET? 1`. It requires the 25 Ω setting and either the 0.707 A preset (about 12.5 W at 25 Ω) or a user limit of 0.100 to 0.774 A. SM rejects incompatible settings and leaves the controller configuration unchanged. A power limit alone cannot prevent the wrong heater from getting hot.
+
+The controller can monitor a separate temperature limit on each sensor. For example, if D controls Output 1 while the cable goes to the sample, A can detect the sample warming even while D stays cold. Exceeding an enabled limit shuts off **all control outputs**, including the VTI heater. A limit of zero disables that input's cutoff.
+
+Read `TLIMIT? A` and `TLIMIT? D` to check the actual limits. SM checks the selected input's limit during positive sets and leaves both settings unchanged. Use limits approved for the insert and the intended operating stage. The 40 K pump target is an operating setpoint. It does not establish a safe cutoff.
+
+The [Model 336 manual](https://www.lakeshore.com/docs/default-source/product-downloads/336manual.pdf) covers these limits in §§4.4.12 and 4.5.1.1, USB virtual serial in §6.3, and the `HTRSET` and `TLIMIT` commands in §6.6. The SM demo uses GPIB.
 
 ## Run a monitored recondensation cycle
 
-**Verify the insert wiring and pump rating locally first.** The driver assumes 15 W at 25 Ω for this insert. For positive pump targets it checks the controller's configured resistance and current limit (25 Ω and the 0.707 A preset or a user limit from 0.100 to 0.774 A). Those settings cannot establish the physical heater rating.
+**Verify the wiring locally first.** Confirm the cable from Output 1 goes to the main sorption pump. Both heaters have the same nominal resistance, so controller settings cannot identify which one is connected.
 
 1. Check that `T_SORP` maps to `T_D`. Its rack limits must allow both 0 and 40 K. Leave software ramping disabled for this channel so the rack can request zero immediately.
-2. Confirm Output 1 uses PID with D selected and the rack is idle. Start the cycle explicitly from MATLAB.
+2. With the rack idle, confirm the pump connection as described above and verify PID on D. Start the cycle explicitly from MATLAB.
 
    ```matlab
    smeval("handle_LS336He3.recondenseHe3()")
