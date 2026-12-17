@@ -388,6 +388,9 @@ the result is secondary and may be skipped when no valid queue view exists.
   conflicting per-view value.
 - Queue and scan GUI runs pass an empty filename to `engine.run`; the engine owns
   collision-free filenames and run-number advancement.
+- An assigned run advances even on error. After `999`, or when all remaining
+  prefixes are taken, both GUIs show a new sibling folder and `001`. Edits
+  made during the scan retain precedence.
 - Run number accepts empty or a finite value in `[0, 999]`. Invalid input shows
   an error and clears the shared manual value. The shared run service rounds a
   valid finite value to the nearest integer before using it.

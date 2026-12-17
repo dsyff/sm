@@ -200,10 +200,22 @@ before the error is rethrown on the client.
 
 ### Temp saves
 
-Single-loop scans write the final MAT file on completion or graceful stop.
-Multi-loop scans also checkpoint to `filename + "~"` on the configured
-`saveloop`, subject to `saveMinInterval`. For worker scans the client builds
-each save from the acquired data received in `safePoint` or `turboDirty`.
+Single-loop scans have no intermediate save. For multi-loop scans, the client
+writes `<experimentRootPath>/temp/<run stem>_partial.mat` on the first eligible
+read and then at most once per `saveMinInterval` (10 minutes by default).
+Changing the data path does not move the experiment's recovery folder.
+
+Only the engine knows which loops a point reaches and which readings the
+client has received. A set-only `saveloop` sends no readings of its own.
+The engine marks the last read up to that loop, or the first available read
+after it, when the point reaches the selected loop. Local acquisition,
+`safePoint` and `turboDirty` use the same rule.
+
+The client writes `scan` and `data` to a staging file before replacing the
+checkpoint. If a previous run left a file with the same name, SM adds a
+numbered suffix. It reports a checkpoint write failure once per run and keeps
+acquiring. A successful final data save removes only this run's checkpoint.
+If the final save fails, the last successful checkpoint remains available.
 
 ## Core data structures
 
@@ -413,6 +425,18 @@ Use it only when you deliberately need a custom spawn pattern that is not the no
 If the request is **queued** (pool too small), the engine throws a clear error instructing you to increase `numWorkersRequested` and restart the engine.
 
 ## Data saving
+
+The engine assigns automatic filenames at launch and advances the shared
+run number once on exit, including acquisition, finish and save errors.
+An intervening manual edit takes precedence. Explicit filenames leave the
+counter unchanged. A run number can therefore be used even when startup
+or a failed write leaves no final MAT file.
+
+The engine checks occupied MAT prefixes from the requested number through
+`999` with one directory listing. After run `999`, or if every remaining
+number is taken at launch, SM creates a new sibling directory and starts at
+`001`. The default sequence is `data/`, `data_2/`, `data_3/`. Existing files
+and folders are skipped. The shared path and number update both GUIs.
 
 On R2025a and newer, MATLAB can report a missing scene node asynchronously on
 a figure's web canvas. SM reports this once per affected canvas and pauses its

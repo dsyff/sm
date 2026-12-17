@@ -37,7 +37,9 @@ A graceful stop runs the finish actions, saves the acquired data and stop reason
 
 ## Find and reopen a measurement
 
-SM uses the next available run number and the scan name. For example, `001_FirstSweep.mat` contains the readings and settings. Its companion `001_FirstSweep_scan.mat` holds the definition alone. Substitute your actual path and number below.
+SM uses the next available run number and the scan name. For example, `001_FirstSweep.mat` contains the readings and settings. Its companion `001_FirstSweep_scan.mat` holds the definition alone.
+
+The run number advances even if the scan stops with an error. After `data/999_FirstSweep.mat`, SM starts at `001` in a new folder beside `data/`, normally `data_2/`. It skips existing folders and shows the new path in both GUIs. Edits to **Path** or **Run #** during a scan take precedence for the next run.
 
 ```matlab
 file = "data/001_FirstSweep.mat";
@@ -54,8 +56,9 @@ resistance = D.channels.Rxx;
 
 ## If a scan ends early or the plot freezes
 
+- **Instrument timeout during acquisition.** Open the usual data file with `smload`. SM saves the readings collected so far, leaves missing readings as `NaN`, and records the reason in `D.scan.stopMessage`. The queue stops with later scans still pending.
 - **Live graphics warning.** If MATLAB loses a scene node, SM pauses the affected live plot. Acquisition and stop controls remain active. After saving, SM tries to rebuild the plot once. You can reopen the MAT file with `smplot`.
 - **Finish action failed.** Check `D.scan.finishError`. SM saves the readings, marks the scan incomplete and skips image and PowerPoint export. Unverified final readings are `NaN`.
-- **Temporary saves.** One-loop scans have no intermediate save. Multi-loop scans can write a `.mat~` checkpoint at the selected **Save Loop**, subject to a minimum time interval. See [how SM saves data](MEASUREMENT_ENGINE_ARCHITECTURE.md#data-saving).
+- **Recovery files.** For multi-loop scans, look in the experiment's `temp/` folder next to `data/`. For example, use `smload("temp/001_FirstSweep_partial.mat")`. SM updates the file at the selected **Save Loop**, subject to the [save interval](MEASUREMENT_ENGINE_ARCHITECTURE.md#temp-saves), and removes it after the final data file is saved. A recovery file may lack the latest points. One-loop scans have no intermediate save.
 
 [All guides](README.md) · [Instrument setup](INSTRUMENT_SETUP_GUIDE.txt)
