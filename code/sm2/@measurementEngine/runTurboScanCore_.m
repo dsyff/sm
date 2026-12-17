@@ -26,11 +26,6 @@ function stopped = runTurboScanCore_(rack, scanObj, scanControlToEngine, engineT
         end
     end
 
-    saveLI = double(scanObj.saveloop);
-    if ~(isfinite(saveLI) && saveLI >= 1 && mod(saveLI, 1) == 0)
-        error("measurementEngine:InvalidSaveLoop", "saveloop must be a positive integer loop index.");
-    end
-
     stopped = false;
     setCheckTimeout_s = seconds(rack.batchSetTimeout);
     if ~(isfinite(setCheckTimeout_s) && setCheckTimeout_s > 0)
@@ -184,7 +179,7 @@ function stopped = runTurboScanCore_(rack, scanObj, scanControlToEngine, engineT
 
                 linIdx = measurementEngine.computeFlatLinIdx_(layout, li, count);
                 channelIdx = meta.channelsByLoop{li};
-                appendDirty(channelIdx, linIdx, newdata(1:numel(channelIdx)), li == saveLI);
+                appendDirty(channelIdx, linIdx, newdata(1:numel(channelIdx)), li == meta.checkpointRead(loopsToRead(end)));
 
                 displays = meta.plotByLoop{li};
                 if ~isempty(displays)

@@ -9,10 +9,6 @@ function [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, s
     layout = measurementEngine.computeFlatDataLayout_(scanObj);
     dataFlat = measurementEngine.initializeFlatData_(layout);
 
-    saveLI = double(scanObj.saveloop);
-    if ~(isfinite(saveLI) && saveLI >= 1 && mod(saveLI, 1) == 0)
-        error("measurementEngine:InvalidSaveLoop", "saveloop must be a positive integer loop index.");
-    end
     saveMinInterval_s = seconds(scanObj.saveMinInterval);
     if ~(isfinite(saveMinInterval_s) && saveMinInterval_s > 0)
         error("measurementEngine:InvalidSaveMinInterval", "saveMinInterval must be a finite, positive duration.");
@@ -270,7 +266,7 @@ function [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, s
             count = double(msg.count(:)).';
             plotValues = double(msg.plotValues(:));
             plotState = obj.applySafePlotUpdate_(plotState, loopIdx, count, plotValues);
-            maybeSaveTemp(loopIdx == saveLI);
+            maybeSaveTemp(msg.saveLoopHit);
             if ~isappdata(figHandle, "smSceneFailed")
                 pumpUi(true);
             end
@@ -289,7 +285,7 @@ function [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, s
             end
             applyDataDirty(msg.channelIdx, msg.flatIdx, msg.values);
             applyTurboPlotDirty(msg);
-            maybeSaveTemp(isfield(msg, "saveLoopHit") && logical(msg.saveLoopHit));
+            maybeSaveTemp(msg.saveLoopHit);
             pumpUi(false);
             if isfield(msg, "seq")
                 obj.safeSendScanControl_(struct("type", "turboReady", "requestId", runId, "seq", msg.seq));

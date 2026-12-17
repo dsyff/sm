@@ -1721,6 +1721,15 @@ classdef measurementEngine < handle
             meta.nloops = nloops;
             meta.npoints = npoints;
             meta.nScalarGet = nScalarGet;
+            % For each outermost loop reached, identify the read that carries
+            % the checkpoint. Zero disables it. A set-only loop has no message,
+            % so use the last read up to that loop, or the first one after it.
+            meta.checkpointRead = zeros(1, nloops);
+            recorded = find(nScalarGet);
+            if nloops > 1 && ~isempty(recorded) && scanObj.saveloop <= nloops
+                idx = max(1, nnz(recorded <= scanObj.saveloop));
+                meta.checkpointRead(scanObj.saveloop:end) = recorded(idx);
+            end
             meta.offset0 = offset0;
             meta.dataloop = dataloop;
             meta.totalScalar = totalScalar;

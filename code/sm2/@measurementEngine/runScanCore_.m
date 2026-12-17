@@ -87,14 +87,9 @@ function [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapsh
     end
 
     enableTemp = nloops > 1 && isa(onTemp, "function_handle");
-    saveLoopIdx = NaN;
     saveMinInterval_s = NaN;
     lastTempSaveTic = [];
     if enableTemp
-        saveLoopIdx = double(scanObj.saveloop);
-        if ~(isfinite(saveLoopIdx) && saveLoopIdx >= 1 && mod(saveLoopIdx, 1) == 0)
-            error("measurementEngine:InvalidSaveLoop", "saveloop must be a positive integer loop index.");
-        end
         saveMinInterval_s = seconds(scanObj.saveMinInterval);
         if ~(isfinite(saveMinInterval_s) && saveMinInterval_s > 0)
             error("measurementEngine:InvalidSaveMinInterval", "saveMinInterval must be a finite, positive duration.");
@@ -237,7 +232,7 @@ function [data, stopped] = runScanCore_(rack, scanObj, onRead, figHandle, snapsh
                 end
             end
 
-            if enableTemp && loopIdx == saveLoopIdx
+            if enableTemp && loopIdx == meta.checkpointRead(loopsToRead(end))
                 if isempty(lastTempSaveTic) || toc(lastTempSaveTic) >= saveMinInterval_s
                     onTemp(count, data, meta);
                     lastTempSaveTic = tic;
