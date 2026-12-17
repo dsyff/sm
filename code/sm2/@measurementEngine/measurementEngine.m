@@ -538,21 +538,11 @@ classdef measurementEngine < handle
             obj.activeRunPhase = "startup";
             scanObj.constsPrepared = false;
             obj.logClient_("run() entered mode=" + mode + " name=" + scanObj.name + " loops=" + numel(scanObj.loops));
-            autoRun = false;
-            runToUse = NaN;
-            runRevision = NaN;
             if strlength(filename) == 0
-                dataDir = "";
-                try
-                    dataDir = string(smdatapathGetState());
-                catch
-                end
+                dataDir = string(smdatapathGetState());
                 if strlength(dataDir) == 0
                     dataDir = string(smdatapathDefaultPath());
-                    try
-                        smdatapathUpdateGlobalState("engine", dataDir);
-                    catch
-                    end
+                    smdatapathUpdateGlobalState("engine", dataDir);
                 end
                 if ~exist(dataDir, "dir")
                     mkdir(dataDir);
@@ -564,18 +554,16 @@ classdef measurementEngine < handle
                 end
                 baseName = regexprep(baseName, "[\\/:*?""<>|.]", "_");
 
-                runCandidate = NaN;
-                try
-                    [runCandidate, runRevision] = smrunGetState();
-                catch
-                end
-                if ~(isfinite(runCandidate) && ~isnan(runCandidate))
+                [runCandidate, runRevision] = smrunGetState();
+                if ~isfinite(runCandidate)
                     runCandidate = 0;
                 end
-                runToUse = smrunNextAvailableRunNumber(char(dataDir), runCandidate);
+                runToUse = smrunNextAvailableRunNumber(dataDir, runCandidate);
                 runstring = sprintf('%03u', runToUse);
                 filename = fullfile(dataDir, runstring + "_" + baseName + ".mat");
-                autoRun = true;
+                % Consume the assigned number even on error, unless the operator edited it.
+                runNumberCleanup = onCleanup(@() smrunUpdateGlobalState( ...
+                    "engine", smrunIncrement(runToUse), runRevision));
             end
 
             obj.logClient_("run() target file=" + filename);
@@ -634,12 +622,6 @@ classdef measurementEngine < handle
                 delete(figHandle);
             end
 
-            if autoRun
-                try
-                    smrunUpdateGlobalState("engine", smrunIncrement(runToUse), runRevision);
-                catch
-                end
-            end
             if ~isempty(finishError)
                 rethrow(finishError);
             end
