@@ -31,6 +31,10 @@ classdef virtualInstrument_LS336He3 < virtualInstrumentInterface
                 error("virtualInstrument_LS336He3:Unavailable", ...
                     "Recondensation requires the C-Mag He-3 setup and no active cycle.");
             end
+            if strcmp(pause("query"), "off")
+                error("virtualInstrument_LS336He3:PauseDisabled", ...
+                    "Enable MATLAB pause on the measurement worker before starting the timed hold.");
+            end
 
             tolerance_K = 0.2;
             dwellSeconds = 30;
@@ -62,16 +66,10 @@ classdef virtualInstrument_LS336He3 < virtualInstrumentInterface
                 pause(min(interval, remaining));
             end
 
-            experimentContext.print("He-3 pump stable at 40 K. Starting the 60-minute hold.");
+            experimentContext.print("He-3 pump stable at 40 K. Starting a 60-minute hold without polling the controller.");
             held = tic;
             for elapsedMinutes = 10:10:60
-                while toc(held) < elapsedMinutes * 60
-                    pause(max(0, min(interval, elapsedMinutes * 60 - toc(held))));
-                    if ~controller.outputOneInBand(4, target_K, tolerance_K)
-                        error("virtualInstrument_LS336He3:HoldInterrupted", ...
-                            "The pump left the 40 +/- 0.2 K band or began ramping during the hold.");
-                    end
-                end
+                pause(max(0, elapsedMinutes * 60 - toc(held)));
                 experimentContext.print("He-3 recondense: %d/60 min elapsed.", elapsedMinutes);
             end
             obj.stopHeating(); % Propagate a shutdown failure to the caller on normal completion.

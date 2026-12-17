@@ -262,7 +262,7 @@
 %
 % Read docs/LS336_CMAG_HE3.md before using this profile. It covers updating
 % older recipes, checking the heater rating and channel limits, and running
-% or troubleshooting the monitored cycle.
+% or troubleshooting the timed recondensation cycle.
 %
 % KEITHLEY 6220 AND 2182A FOUR-PROBE DC MEASUREMENT
 % --------------------------------------------------

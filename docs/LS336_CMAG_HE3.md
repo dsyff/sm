@@ -63,19 +63,19 @@ Read `TLIMIT? A` and `TLIMIT? D` to check the actual limits. SM checks the selec
 
 The [Model 336 manual](https://www.lakeshore.com/docs/default-source/product-downloads/336manual.pdf) covers these limits in §§4.4.12 and 4.5.1.1, USB virtual serial in §6.3, and the `HTRSET` and `TLIMIT` commands in §6.6. The SM demo uses GPIB.
 
-## Run a monitored recondensation cycle
+## Run a recondensation cycle
 
 **Verify the wiring locally first.** Confirm the cable from Output 1 goes to the main sorption pump. Both heaters have the same nominal resistance, so controller settings cannot identify which one is connected.
 
 1. Check that `T_SORP` maps to `T_D`. Its rack limits must allow both 0 and 40 K. Leave software ramping disabled for this channel so the rack can request zero immediately.
-2. With the rack idle, confirm the pump connection as described above and verify PID on D. Start the cycle explicitly from MATLAB.
+2. With the rack idle, confirm the pump connection as described above and verify PID on D. SM refuses to start if MATLAB pauses are disabled on the worker. Start the cycle explicitly from MATLAB.
 
    ```matlab
    smeval("handle_LS336He3.recondenseHe3()")
    ```
 
-3. SM requests 40 K and waits for 30 seconds within ±0.2 K after ramping ends. The default stabilization timeout (`setTimeout`) is two hours. The **60-minute hold** starts only after stabilization.
-4. During the hold, SM checks the pump at intervals of up to 10 seconds and reports progress every 10 minutes. Leaving the band, starting a ramp or failing a controller check aborts the hold.
+3. SM requests 40 K. Once the ramp ends, the pump must stay within 40 ± 0.2 K for 30 seconds. An out-of-band reading resets the 30-second timer. The default warmup timeout (`setTimeout`) is two hours.
+4. Once the pump stabilizes, SM starts a **60-minute timed hold** and leaves regulation to the LS336's PID loop. SM reports elapsed time every 10 minutes without querying the controller. **SM cannot detect temperature drift or a controller fault during the hold.**
 
 The call occupies the worker. At the end of the cycle or on a handled error during heating, SM attempts to turn the range Off and request zero while D remains selected. Interrupting the client may leave the worker running. **Verify the heater state at the controller after any interruption, communication failure or feedback change.**
 
