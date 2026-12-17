@@ -583,13 +583,15 @@ classdef measurementEngine < handle
             if obj.constructionMode == "rack" && isempty(obj.rackLocal)
                 error("measurementEngine:MissingRack", "Local rack is not available.");
             end
+            tempFile = "";
+            tempWarningShown = false;
             runError = MException.empty;
             try
                 if obj.constructionMode == "rack"
-                    [dataOut, scanForSave, plots, pendingClose] = obj.runLocalCore_(obj.rackLocal, scanObj, filename + "~");
+                    [dataOut, scanForSave, plots, pendingClose] = obj.runLocalCore_(obj.rackLocal, scanObj, @saveCheckpoint);
                 else
                     scanObj.mode = mode;
-                    [dataOut, scanForSave, plots, pendingClose] = obj.runWorkerCore_(scanObj, filename + "~");
+                    [dataOut, scanForSave, plots, pendingClose] = obj.runWorkerCore_(scanObj, @saveCheckpoint);
                 end
             catch runError
                 scanForSave = scanObj.toSaveStruct();
@@ -621,7 +623,7 @@ classdef measurementEngine < handle
                 rethrow(runError);
             end
             try
-                [figHandle, pngSaved] = obj.saveFinal_(filename, scanForSave, dataOut, plots);
+                [figHandle, pngSaved] = obj.saveFinal_(filename, scanForSave, dataOut, plots, tempFile);
             catch saveError
                 if ~isempty(finishError)
                     rethrow(addCause(finishError, saveError));
@@ -661,6 +663,37 @@ classdef measurementEngine < handle
             if isfield(scanForSave, "stopRequested")
                 runMetadata.stopRequested = logical(scanForSave.stopRequested);
                 runMetadata.stopMessage = string(scanForSave.stopMessage);
+            end
+
+            function saveCheckpoint(snapshot, values)
+                folder = fullfile(obj.experimentRootPath, "temp");
+                staging = "";
+                try
+                    target = tempFile;
+                    if target == ""
+                        if ~isfolder(folder), mkdir(folder); end
+                        [~, stem] = fileparts(filename);
+                        target = fullfile(folder, stem + "_partial.mat");
+                        % A previous interrupted run may still need its checkpoint.
+                        suffix = 1;
+                        while isfile(target) || isfolder(target)
+                            suffix = suffix + 1;
+                            target = fullfile(folder, stem + "_partial_" + suffix + ".mat");
+                        end
+                    end
+                    % Keep the last readable checkpoint until its replacement is complete.
+                    staging = string(tempname(folder)) + ".part";
+                    payload = struct("scan", snapshot, "data", {values});
+                    save(staging, "-struct", "payload");
+                    movefile(staging, target);
+                    tempFile = target;
+                catch ME
+                    if ~tempWarningShown
+                        experimentContext.print("Could not update the scan checkpoint in %s: %s", folder, ME.message);
+                        tempWarningShown = true;
+                    end
+                    if isfile(staging), delete(staging); end
+                end
             end
         end
 
@@ -1292,7 +1325,7 @@ classdef measurementEngine < handle
             scanObj.constsPrepared = ~obj.scanStopRequested;
         end
 
-        function [dataOut, scanForSave, plotState, pendingClose] = runLocalCore_(obj, rack, scanObj, tempFile)
+        function [dataOut, scanForSave, plotState, pendingClose] = runLocalCore_(obj, rack, scanObj, saveCheckpoint)
             % Runs a scan against a local rack and updates GUI on the client.
 
             scanForSave = scanObj.toSaveStruct();
@@ -1346,19 +1379,6 @@ classdef measurementEngine < handle
                 obj.scanStopRequested = true;
             end
 
-            function onTemp(~, data, ~)
-                if strlength(tempFile) == 0
-                    return;
-                end
-                try
-                    savePayload = struct();
-                    savePayload.scan = scanForSave;
-                    savePayload.data = data;
-                    save(tempFile, "-struct", "savePayload");
-                catch
-                end
-            end
-
             scanStart = datetime("now");
             scanForSave.startTime = scanStart;
             try
@@ -1367,7 +1387,8 @@ classdef measurementEngine < handle
                 scanForSave.consts = scanObj.consts;
                 obj.activeRunPhase = "acquiring";
                 [dataOut, stopped] = measurementEngine.runScanCore_(rack, scanObj, @onRead, figHandle, ...
-                    duration.empty, [], @onTemp, [], @() ~obj.scanStopRequested, @onReset);
+                    duration.empty, [], @(~, data, ~) saveCheckpoint(scanForSave, data), [], ...
+                    @() ~obj.scanStopRequested, @onReset);
                 if stopped && ~scanForSave.stopRequested
                     stopMessage = obj.scanStopMessage;
                     if strlength(stopMessage) == 0
@@ -1395,7 +1416,7 @@ classdef measurementEngine < handle
             scanForSave.isComplete = ~stopped;
         end
 
-        [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, scanObj, tempFile)
+        [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, scanObj, saveCheckpoint)
         function [figHandle, plotState] = initLiveFigure_(obj, scanObj, scanForSave)
             dispEntries = scanObj.disp;
             numDisp = numel(dispEntries);
@@ -1551,7 +1572,7 @@ classdef measurementEngine < handle
             end
         end
 
-        [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, plotState)
+        [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, plotState, tempFile)
     end
 
     methods (Static, Access = private)

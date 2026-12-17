@@ -1,10 +1,11 @@
-function [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, plotState)
+function [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, plotState, tempFile)
     arguments
         obj
         filename (1, 1) string {mustBeNonzeroLengthText}
         scanForSave (1, 1) struct
         data (1, :) cell
         plotState (1, 1) struct
+        tempFile (1, 1) string
     end
     figHandle = plotState.figHandle;
     pngSaved = false;
@@ -20,6 +21,9 @@ function [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, pl
         save(filename, "-struct", "savePayload");
     catch ME
         restoreCloseCallback_(figHandle);
+        if tempFile ~= "" && isfile(tempFile)
+            experimentContext.print("Final MAT save failed. The last checkpoint is at %s.", tempFile);
+        end
         rethrow(ME);
     end
     try
@@ -30,12 +34,8 @@ function [figHandle, pngSaved] = saveFinal_(obj, filename, scanForSave, data, pl
         save(scanFile, "-struct", "scanPayload");
     catch
     end
-    try
-        tempFile = filename + "~";
-        if isfile(tempFile)
-            delete(tempFile);
-        end
-    catch
+    if tempFile ~= "" && isfile(tempFile)
+        delete(tempFile);
     end
 
     % PNG + PPT + FIG mirror legacy smrun behavior.

@@ -1,4 +1,4 @@
-function [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, scanObj, tempFile)
+function [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, scanObj, saveCheckpoint)
     % Runs a scan on the engine worker and keeps the save copy on the client.
 
     scanForSave = scanObj.toSaveStruct();
@@ -106,23 +106,16 @@ function [dataOut, scanForSave, plotState, pendingClose] = runWorkerCore_(obj, s
         end
     end
 
-    enableTemp = numel(scanObj.loops) > 1 && strlength(tempFile) > 0;
     lastTempSaveTic = [];
     function maybeSaveTemp(saveLoopHit)
-        if ~enableTemp || ~saveLoopHit
+        if ~saveLoopHit
             return;
         end
         if ~isempty(lastTempSaveTic) && toc(lastTempSaveTic) < saveMinInterval_s
             return;
         end
-        try
-            savePayload = struct();
-            savePayload.scan = scanForSave;
-            savePayload.data = measurementEngine.reshapeFlatData_(dataFlat, layout);
-            save(tempFile, "-struct", "savePayload");
-            lastTempSaveTic = tic;
-        catch
-        end
+        saveCheckpoint(scanForSave, measurementEngine.reshapeFlatData_(dataFlat, layout));
+        lastTempSaveTic = tic;
     end
 
     try
