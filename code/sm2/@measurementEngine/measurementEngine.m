@@ -559,11 +559,15 @@ classdef measurementEngine < handle
                     runCandidate = 0;
                 end
                 runToUse = smrunNextAvailableRunNumber(dataDir, runCandidate);
+                if isempty(runToUse)
+                    dataDir = smdatapathStartNextFolder(dataDir);
+                    smrunUpdateGlobalState("engine", 1);
+                    [runToUse, runRevision] = smrunGetState();
+                end
                 runstring = sprintf('%03u', runToUse);
                 filename = fullfile(dataDir, runstring + "_" + baseName + ".mat");
                 % Consume the assigned number even on error, unless the operator edited it.
-                runNumberCleanup = onCleanup(@() smrunUpdateGlobalState( ...
-                    "engine", smrunIncrement(runToUse), runRevision));
+                runNumberCleanup = onCleanup(@() smrunIncrement(runToUse, dataDir, runRevision));
             end
 
             obj.logClient_("run() target file=" + filename);

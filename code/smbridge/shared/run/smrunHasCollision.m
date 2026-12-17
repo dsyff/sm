@@ -1,29 +1,14 @@
 function tf = smrunHasCollision(dataDir, runValue)
-%SMRUNHASCOLLISION True when any file uses the specified run prefix.
-
-    tf = false;
-
-    if nargin < 2 || isempty(dataDir) || isnan(runValue)
-        return;
-    end
+%SMRUNHASCOLLISION Check all candidate prefixes in one directory listing.
 
     if ~isfolder(dataDir)
+        tf = false(size(runValue));
         return;
     end
 
-    runValue = mod(round(double(runValue)), 1000);
-    runStr = sprintf('%03u', runValue);
-
-    patternWithName = fullfile(dataDir, sprintf('%s_*.mat', runStr));
-    if ~isempty(dir(patternWithName))
-        tf = true;
-        return;
-    end
-
-    exactFile = fullfile(dataDir, sprintf('%s.mat', runStr));
-    if exist(exactFile, 'file')
-        tf = true;
-    end
+    files = dir(fullfile(dataDir, "*.mat"));
+    prefixes = regexpi({files.name}, '^\d{3}(?=_|\.mat$)', 'match', 'once');
+    tf = ismember(round(double(runValue)), str2double(prefixes));
 end
 
 
